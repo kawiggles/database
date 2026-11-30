@@ -109,8 +109,8 @@ enum Prec { Lowest, Or, And, Not, Is, Cmp, Add, Mul, Neg }
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Assignment {
-    column: String,
-    val: Box<Expr>,
+    pub(super) column: String,
+    pub(super) val: Box<Expr>,
 }
 
 #[derive(Debug, PartialEq)]

@@ -1,8 +1,13 @@
 use crate::{
-    errors::{DbResult, UserErr::{self, TableNotInScope}}, query::ast::{
-        BOp, Create, Delete, Drop, Expr, Insert, Literal, Op, Projection, Select, Statement, UOp, Update
-    }, store::{
-        catalog::Catalog, relation::{schema::{Type, Column}, table::Table}, value::Value,
+    errors::{DbResult, UserErr},
+    query::ast::{
+        Create, Drop, Select, Insert, Update, Delete,
+        BOp, Expr, Literal, Op, Projection, Statement, UOp, Assignment
+    },
+    store::{
+        catalog::Catalog,
+        relation::{schema::{Type, Column}, table::Table},
+        value::Value,
     },
 };
 
@@ -62,6 +67,7 @@ pub(super) enum BoundExpr {
 }
 
 impl BoundExpr {
+    /// Determines and returns the type of a bound expression
     fn ty(&self) -> Option<Type> {
         match self {
             Self::Column { ty, .. } => Some(*ty),
@@ -78,6 +84,7 @@ impl BoundExpr {
         }
     }
 
+    /// Coerces a bound expression's type to another type if possible
     fn coerce_to(self, col: &Column) -> DbResult<Self> {
         match self {
             Self::Literal(None) if !col.nullable => Err(UserErr::NotNullCol)?,
@@ -114,6 +121,7 @@ impl Binder<'_> {
         }
     }
 
+    /// recursively iterates through expression, binding items to objects
     fn bind_expr(&self, expr: Expr) -> DbResult<BoundExpr> {
         match expr {
             Expr::ColumnRef { qualifier, column } => self.resolve(qualifier.as_deref(), &column),
@@ -190,6 +198,19 @@ impl Binder<'_> {
             Some(_) => Err(UserErr::NonBoolFilter)?,
         }
     }
+
+    fn bind_assignment(&self, assignment: Assignment) -> DbResult<(usize, BoundExpr)> {
+        println!("It's failing the schema search");
+        let (index, col) = self.table.schema.find(&assignment.column)
+            .unwrap_or(Err(UserErr::ColumnNotFound {
+                column: assignment.column,
+                table: self.table.name.clone()
+            })?);
+
+        let expr = self.bind_expr(*assignment.val)?.coerce_to(col)?;
+
+        Ok((index, expr))
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -260,11 +281,11 @@ fn bind_select(statement: Select, catalog: &Catalog) -> DbResult<BoundSelect> {
         match projection {
             Projection::Wildcard => projections.extend(binder.bind_wildcard()),
             Projection::QualifiedWildcard(qualifier) => {
-                if qualifier != binder.name { return Err(TableNotInScope(qualifier))?; }
+                if qualifier != binder.name { return Err(UserErr::TableNotInScope(qualifier))?; }
                 projections.extend(binder.bind_wildcard());
             },
             Projection::Expr { expr, alias } => {
-                let name = alias.unwrap_or_else(|| expr.default_name());
+                let name = alias.unwrap_or(expr.default_name());
                 projections.push(BoundProjection { expr: binder.bind_expr(expr)?, name });
             },
         }
@@ -319,7 +340,9 @@ fn bind_update(statement: Update, catalog: &Catalog) -> DbResult<BoundUpdate> {
         name: &statement.table.alias.unwrap_or(statement.table.name),
     };
 
-    let assignments = Vec::new();
+    let assignments = statement.assignments.into_iter()
+        .map(|assignment| { binder.bind_assignment(assignment) })
+        .collect::<DbResult<Vec<_>>>()?;
 
     let filter = statement.filter.map(|expr| binder.bind_filter(expr)).transpose()?;
 
@@ -423,12 +446,12 @@ mod tests {
         ];
 
         let schema = Schema::from_static(cols, 3);
-        catalog.create_table("table", schema, &mut pager).unwrap();
+        let tid = catalog.create_table("table", schema, &mut pager).unwrap();
 
         let drop = Drop { table: TableRef { name: "table".into(), alias: None } };
 
         let bound = bind_drop(drop, &catalog).unwrap();
-        let expected = BoundDrop(3);
+        let expected = BoundDrop(tid);
 
         assert_eq!(bound, expected)
     }
@@ -443,7 +466,7 @@ mod tests {
         ];
 
         let schema = Schema::from_static(cols, 3);
-        catalog.create_table("table", schema, &mut pager).unwrap();
+        let tid = catalog.create_table("table", schema, &mut pager).unwrap();
 
         let select = Select {
             projections: vec![Projection::Wildcard],
@@ -453,7 +476,7 @@ mod tests {
 
         let bound = bind_select(select, &catalog).unwrap();
         let expected = BoundSelect {
-            table: 3,
+            table: tid,
             projections: vec![
                 BoundProjection {
                     expr: BoundExpr::Column { table: 3, index: 0, ty: Type::Uint },
@@ -485,6 +508,34 @@ mod tests {
 
     #[test]
     fn bind_basic_update() {
+        let (mut pager, mut catalog) = init_catalog();
+
+        let cols: &[(&str, Type, bool)] = &[
+            ("col1", Type::Uint, true),
+            ("col2", Type::Text, false),
+        ];
+
+        let schema = Schema::from_static(cols, 3);
+        schema.find("col1").unwrap();
+
+        let tid = catalog.create_table("table", schema, &mut pager).unwrap();
+
+        let update = Update {
+            table: TableRef { name: "table".into(), alias: None },
+            assignments: vec![Assignment {
+                column: "col1".into(),
+                val: Box::new(Expr::Literal(Literal::Int(5))) }],
+            filter: None
+        };
+
+        let bound = bind_update(update, &catalog).unwrap();
+        let expected = BoundUpdate {
+            table: tid,
+            assignments: vec![(0, BoundExpr::Literal(Some(Value::Uint(5))))],
+            filter: None
+        };
+
+        assert_eq!(bound, expected)
     }
 
     #[test]
@@ -497,12 +548,12 @@ mod tests {
         ];
 
         let schema = Schema::from_static(cols, 3);
-        catalog.create_table("table", schema, &mut pager).unwrap();
+        let tid = catalog.create_table("table", schema, &mut pager).unwrap();
 
         let delete = Delete { table: TableRef { name: "table".into(), alias: None }, filter: None };
 
         let bound = bind_delete(delete, &catalog).unwrap();
-        let expected = BoundDelete { table: 3, filter: None };
+        let expected = BoundDelete { table: tid, filter: None };
 
         assert_eq!(bound, expected)
     }
