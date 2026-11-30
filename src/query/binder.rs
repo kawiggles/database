@@ -314,11 +314,27 @@ fn bind_insert(statement: Insert, catalog: &Catalog) -> DbResult<BoundInsert> {
 }
 
 fn bind_update(statement: Update, catalog: &Catalog) -> DbResult<BoundUpdate> {
-    todo!()
+    let binder = Binder {
+        table: catalog.lookup_by_name(&statement.table.name)?,
+        name: &statement.table.alias.unwrap_or(statement.table.name),
+    };
+
+    let assignments = Vec::new();
+
+    let filter = statement.filter.map(|expr| binder.bind_filter(expr)).transpose()?;
+
+    Ok(BoundUpdate { table: binder.table.tid, assignments, filter })
 }
 
 fn bind_delete(statement: Delete, catalog: &Catalog) -> DbResult<BoundDelete> {
-    todo!()
+    let binder = Binder {
+        table: catalog.lookup_by_name(&statement.table.name)?,
+        name: &statement.table.alias.unwrap_or(statement.table.name),
+    };
+
+    let filter = statement.filter.map(|expr| binder.bind_filter(expr)).transpose()?;
+
+    Ok(BoundDelete { table: binder.table.tid, filter })
 }
 
 fn bind_literal(literal: Literal) -> BoundExpr {
@@ -465,5 +481,29 @@ mod tests {
 
         let schema = Schema::from_static(cols, 3);
         catalog.create_table("table", schema, &mut pager).unwrap();
+    }
+
+    #[test]
+    fn bind_basic_update() {
+    }
+
+    #[test]
+    fn bind_basic_delete() {
+        let (mut pager, mut catalog) = init_catalog();
+
+        let cols: &[(&str, Type, bool)] = &[
+            ("col1", Type::Uint, true),
+            ("col2", Type::Text, false),
+        ];
+
+        let schema = Schema::from_static(cols, 3);
+        catalog.create_table("table", schema, &mut pager).unwrap();
+
+        let delete = Delete { table: TableRef { name: "table".into(), alias: None }, filter: None };
+
+        let bound = bind_delete(delete, &catalog).unwrap();
+        let expected = BoundDelete { table: 3, filter: None };
+
+        assert_eq!(bound, expected)
     }
 }
