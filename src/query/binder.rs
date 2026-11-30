@@ -85,7 +85,7 @@ impl BoundExpr {
                 let from = literal.ty();
                 literal.coerce(col.ty)
                     .map(|v| BoundExpr::Literal(Some(v)))
-                    .ok_or_else(|| UserErr::TypeMismatch { left: from, right: col.ty }.into())
+                    .ok_or(UserErr::TypeMismatch { left: from, right: col.ty }.into())
             },
             e if e.ty().is_none_or(|t| t == col.ty) => Ok(e),
             e => Err(UserErr::TypeMismatch { left: e.ty().unwrap(), right: col.ty })?,
@@ -355,9 +355,14 @@ fn unify(left: BoundExpr, right: BoundExpr) -> DbResult<(BoundExpr, BoundExpr)> 
 
 #[cfg(test)]
 mod tests {
-    use crate::{query::ast::{Definition, TableRef}, store::relation::schema::{Column, Schema}};
     use super::*;
-    use crate::store::pager::Pager;
+    use crate::{
+        query::ast::{Definition, TableRef},
+        store::{
+            pager::Pager,
+            relation::schema::Schema,
+        },
+    };
     use tempfile::NamedTempFile;
 
     fn init_catalog() -> (Pager, Catalog) {
@@ -410,5 +415,55 @@ mod tests {
         let expected = BoundDrop(3);
 
         assert_eq!(bound, expected)
+    }
+
+    #[test]
+    fn bind_basic_select() {
+        let (mut pager, mut catalog) = init_catalog();
+
+        let cols: &[(&str, Type, bool)] = &[
+            ("col1", Type::Uint, true),
+            ("col2", Type::Text, false),
+        ];
+
+        let schema = Schema::from_static(cols, 3);
+        catalog.create_table("table", schema, &mut pager).unwrap();
+
+        let select = Select {
+            projections: vec![Projection::Wildcard],
+            table: TableRef { name: "table".into(), alias: None },
+            filter: None,
+        };
+
+        let bound = bind_select(select, &catalog).unwrap();
+        let expected = BoundSelect {
+            table: 3,
+            projections: vec![
+                BoundProjection {
+                    expr: BoundExpr::Column { table: 3, index: 0, ty: Type::Uint },
+                    name: "col1".into(),
+                },
+                BoundProjection {
+                    expr: BoundExpr::Column { table: 3, index: 1, ty: Type::Text },
+                    name: "col2".into(),
+                }
+            ],
+            filter: None,
+        };
+
+        assert_eq!(bound, expected)
+    }
+
+    #[test]
+    fn bind_basic_insert() {
+        let (mut pager, mut catalog) = init_catalog();
+
+        let cols: &[(&str, Type, bool)] = &[
+            ("col1", Type::Uint, true),
+            ("col2", Type::Text, false),
+        ];
+
+        let schema = Schema::from_static(cols, 3);
+        catalog.create_table("table", schema, &mut pager).unwrap();
     }
 }

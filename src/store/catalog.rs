@@ -173,13 +173,6 @@ impl Catalog {
 
             let mut pages: HashSet<PageId> = HashSet::new();
 
-            for rid in rids {
-                if pages.contains(&rid.page) {
-                } else {
-                    pages.insert(rid.page);
-                }
-            }
-
             self.names.remove(&table.name);
             self.tables.remove(&tid);
 
