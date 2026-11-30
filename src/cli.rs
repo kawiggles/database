@@ -1,9 +1,13 @@
-use std::io::{Write, stdout, stdin};
-use std::sync::RwLock;
+use std::{
+    path::Path,
+    fs::{read_to_string},
+    io::{Write, stdout, stdin},
+    sync::RwLock,
+};
 use log::{info, warn};
 
 use crate::{
-    store::{ Store, value::Value },
+    store::Store,
     query::Query,
 };
 
@@ -95,14 +99,8 @@ fn exec_cli(cli: Cli, db: &RwLock<Store>) {
         Cli::FlushPager => db.write().unwrap().pager.flush().unwrap(),
         Cli::Stop => return,
         Cli::Help => {
-            println!("Commands:");
-            println!(" - get <key>          - gets value by key in db");
-            println!(" - set <key> <val>    - sets key to value, str by default");
-            println!(" - del <key>          - removes key/value pair from db");
-            println!(" - print tree         - prints text layout of db b+ tree");
-            println!(" - validate           - validates b+ tree layout");
-            println!(" - flush              - flush db write cache");
-            println!(" - stop               - cleanly shuts down the server");
+            let help = read_to_string(Path::new("./help.txt")).unwrap();
+            println!("{}", help);
         },
         Cli::Query(query) => todo!(),
         Cli::Unknown => return,
