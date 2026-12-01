@@ -193,6 +193,8 @@ pub enum UserErr {
     ColValMismatch,
     #[error("Column value cannot be null")]
     NotNullCol,
+    #[error("Column name {0} is targeted multiple times in insert statement")]
+    DuplicateCol(String),
 }
 
 pub type UserResult<T> = std::result::Result<T, UserErr>;

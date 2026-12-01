@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use crate::{
     errors::{DbResult, UserErr},
     query::ast::{
@@ -40,7 +42,6 @@ pub(super) struct BoundSelect {
 #[derive(Debug, PartialEq)]
 pub(super) struct BoundInsert {
     table: usize,
-    columns: Vec<usize>, // indicies of columns
     values: Vec<Vec<BoundExpr>>,
 }
 
@@ -92,7 +93,7 @@ impl BoundExpr {
                 let from = literal.ty();
                 literal.coerce(col.ty)
                     .map(|v| BoundExpr::Literal(Some(v)))
-                    .ok_or(UserErr::TypeMismatch { left: from, right: col.ty }.into())
+                    .ok_or_else(|| UserErr::TypeMismatch { left: from, right: col.ty }.into())
             },
             e if e.ty().is_none_or(|t| t == col.ty) => Ok(e),
             e => Err(UserErr::TypeMismatch { left: e.ty().unwrap(), right: col.ty })?,
@@ -107,15 +108,12 @@ pub(super) struct Binder<'a> {
 }
 
 impl Binder<'_> {
+    /// Use this specifically to find columns that are projections, rather than standard find()
     fn resolve(&self, qualifier: Option<&str>, column_name: &str) -> DbResult<BoundExpr> {
         if let Some(qual) = qualifier && qual != self.name {
             return Err(UserErr::TableNotInScope(qual.into()))?;
         } else {
-            let (index, column) = self.table.schema.find(column_name)
-                .ok_or_else(|| UserErr::ColumnNotFound {
-                    table: self.name.into(),
-                    column: column_name.into(),
-                })?;
+            let (index, column) = self.find_column(column_name)?;
 
             Ok(BoundExpr::Column { table: column.tid, index, ty: column.ty })
         }
@@ -200,16 +198,18 @@ impl Binder<'_> {
     }
 
     fn bind_assignment(&self, assignment: Assignment) -> DbResult<(usize, BoundExpr)> {
-        println!("It's failing the schema search");
-        let (index, col) = self.table.schema.find(&assignment.column)
-            .unwrap_or(Err(UserErr::ColumnNotFound {
-                column: assignment.column,
-                table: self.table.name.clone()
-            })?);
+        let (index, col) = self.find_column(&assignment.column)?;
 
         let expr = self.bind_expr(*assignment.val)?.coerce_to(col)?;
 
         Ok((index, expr))
+    }
+
+    fn find_column(&self, name: &str) -> DbResult<(usize, &Column)> {
+        Ok(self.table.schema.find(name).ok_or_else(|| UserErr::ColumnNotFound {
+            column: name.into(),
+            table: self.table.name.clone()
+        })?)
     }
 }
 
@@ -302,16 +302,15 @@ fn bind_insert(statement: Insert, catalog: &Catalog) -> DbResult<BoundInsert> {
         name: &statement.table.alias.unwrap_or(statement.table.name),
     };
 
+    // ensure no duplicate columns
+    let mut targets: HashSet<usize> = HashSet::new();
     let mut columns = Vec::new();
-    for name in statement.columns {
-        if let Some(column) = binder.table.schema.find(&name) {
-            columns.push(column);
-        } else {
-            return Err(UserErr::ColumnNotFound {
-                column: name.into(),
-                table: binder.table.name.clone()
-            })?;
-        }
+    for name in &statement.columns {
+        let (col_id, column) = binder.find_column(name)?;
+
+        if !targets.insert(col_id) { return Err(UserErr::DuplicateCol(name.into()))?; }
+        
+        columns.push((col_id, column));
     }
 
     let mut values = Vec::new();
@@ -321,17 +320,16 @@ fn bind_insert(statement: Insert, catalog: &Catalog) -> DbResult<BoundInsert> {
         }
 
         // type checking
-        values.push(row.into_iter()
+        let mut bound: HashMap<usize, BoundExpr> = row.into_iter()
             .zip(&columns)
-            .map(|(expr, (_, col))| { binder.bind_expr(expr)?.coerce_to(col) })
-            .collect::<DbResult<Vec<_>>>()?);
+            .map(|(expr, (idx, col))| Ok((*idx, binder.bind_expr(expr)?.coerce_to(col)? )))
+            .collect::<DbResult<_>>()?;
+    }
+
+    for column in binder.table.schema.0 {
     }
     
-    Ok(BoundInsert {
-        table: binder.table.tid,
-        columns: columns.iter().map(|c| { c.0 }).collect(),
-        values
-    })
+    Ok(BoundInsert { table: binder.table.tid, values })
 }
 
 fn bind_update(statement: Update, catalog: &Catalog) -> DbResult<BoundUpdate> {
@@ -503,7 +501,27 @@ mod tests {
         ];
 
         let schema = Schema::from_static(cols, 3);
-        catalog.create_table("table", schema, &mut pager).unwrap();
+        let tid = catalog.create_table("table", schema, &mut pager).unwrap();
+
+        let insert = Insert {
+            table: TableRef { name: "table".into(), alias: None },
+            columns: vec!["col2".into(), "col1".into()],
+            values: vec![vec![
+                Expr::Literal(Literal::Str("x".into())),
+                Expr::Literal(Literal::Int(5))
+            ]],
+        };
+
+        let bound = bind_insert(insert, &catalog).unwrap();
+        let expected = BoundInsert {
+            table: tid,
+            values: vec![vec![
+                BoundExpr::Literal(Some(Value::Uint(5))),
+                BoundExpr::Literal(Some(Value::Text("x".into())))
+            ]],
+        };
+
+        assert_eq!(bound, expected)
     }
 
     #[test]
@@ -516,8 +534,6 @@ mod tests {
         ];
 
         let schema = Schema::from_static(cols, 3);
-        schema.find("col1").unwrap();
-
         let tid = catalog.create_table("table", schema, &mut pager).unwrap();
 
         let update = Update {
