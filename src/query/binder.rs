@@ -24,9 +24,9 @@ pub(super) enum BoundStatement {
 
 #[derive(Debug, PartialEq)]
 pub(super) struct BoundCreate {
-    name: String,
-    columns: Vec<BoundDefinition>,
-    primary_key: Option<Vec<usize>>,
+    pub(super) name: String,
+    pub(super) columns: Vec<BoundDefinition>,
+    pub(super) primary_key: Option<Vec<usize>>,
 }
 
 #[derive(Debug, PartialEq)]
