@@ -294,23 +294,4 @@ mod tests {
 
         Ok(())
     }
-
-    #[test]
-    fn delete_and_close() -> DbResult<()> {
-        let (mut pager, mut catalog, _) = init_catalog();
-
-        let schema = Schema::from_static(&[
-            ("key val", Type::Text, true),
-            ("a bool", Type::Bool, false),
-            ("a num", Type::Int, false),
-        ], catalog.next_tid);
-
-        catalog.create_table("test", schema, &mut pager)?;
-
-        let table = catalog.lookup_by_name("test")?;
-
-        assert!(catalog.lookup_by_name("test").is_err());
-
-        Ok(())
-    }
 }

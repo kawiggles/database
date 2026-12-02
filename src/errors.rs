@@ -193,8 +193,12 @@ pub enum UserErr {
     ColValMismatch,
     #[error("Column value cannot be null")]
     NotNullCol,
-    #[error("Column name {0} is targeted multiple times in insert statement")]
+    #[error("Column name {0} is targeted/used multiple times")]
     DuplicateCol(String),
+    #[error("Column {0} is missing a value; it cannot be Null")]
+    MissingCol(String),
+    #[error("Value expression is not a constant")]
+    NonConstVal,
 }
 
 pub type UserResult<T> = std::result::Result<T, UserErr>;

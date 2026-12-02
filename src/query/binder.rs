@@ -99,6 +99,16 @@ impl BoundExpr {
             e => Err(UserErr::TypeMismatch { left: e.ty().unwrap(), right: col.ty })?,
         }
     }
+
+    fn is_constant(&self) -> bool {
+        match self {
+            Self::Literal(_) => true,
+            Self::Column { .. } => false,
+            Self::IsNull { expr, .. } => expr.is_constant(),
+            Self::Unary { expr, .. } => expr.is_constant(),
+            Self::Binary { left, right, .. } => left.is_constant() && right.is_constant(),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -115,7 +125,7 @@ impl Binder<'_> {
         } else {
             let (index, column) = self.find_column(column_name)?;
 
-            Ok(BoundExpr::Column { table: column.tid, index, ty: column.ty })
+            Ok(BoundExpr::Column { table: self.table.tid, index, ty: column.ty })
         }
     }
 
@@ -183,7 +193,7 @@ impl Binder<'_> {
             .filter(|(_, col)| !col.is_dead)
             .map(|(i, col)| {
                 BoundProjection {
-                    expr: BoundExpr::Column { table: col.tid, index: i, ty: col.ty },
+                    expr: BoundExpr::Column { table: self.table.tid, index: i, ty: col.ty },
                     name: col.name.clone(),
                 }
             })
@@ -246,6 +256,7 @@ fn bind_create(statement: Create, catalog: &Catalog) -> DbResult<BoundCreate> {
 
     let mut primary_key: Option<Vec<usize>> = None;
     let mut columns = Vec::new();
+    let mut col_names: HashSet<&str> = HashSet::new();
     for (i, def) in statement.columns.iter().enumerate() {
         if def.primary {
             if let Some(keys) = &mut primary_key {
@@ -255,11 +266,15 @@ fn bind_create(statement: Create, catalog: &Catalog) -> DbResult<BoundCreate> {
             }
         }
 
-        columns.push(BoundDefinition {
-            name: def.name.clone(),
-            ty: def.ty,
-            nullable: !def.not_null,
-        });
+        if !col_names.insert(&def.name) {
+            return Err(UserErr::DuplicateCol(def.name.clone()))?;
+        } else {
+            columns.push(BoundDefinition {
+                name: def.name.clone(),
+                ty: def.ty,
+                nullable: !def.not_null && !def.primary,
+            });
+        }
     }
 
     Ok(BoundCreate { name: statement.name, columns, primary_key })
@@ -313,6 +328,13 @@ fn bind_insert(statement: Insert, catalog: &Catalog) -> DbResult<BoundInsert> {
         columns.push((col_id, column));
     }
 
+    // make sure no columns
+    if let Some((_, col)) = binder.table.schema.0.iter().enumerate()
+        .find(|(i, c)| !c.is_dead && !c.nullable && !targets.contains(i)) {
+            return Err(UserErr::MissingCol(col.name.clone()))?
+    }
+
+
     let mut values = Vec::new();
     for row in statement.values {
         if row.len() != columns.len() {
@@ -322,13 +344,22 @@ fn bind_insert(statement: Insert, catalog: &Catalog) -> DbResult<BoundInsert> {
         // type checking
         let mut bound: HashMap<usize, BoundExpr> = row.into_iter()
             .zip(&columns)
-            .map(|(expr, (idx, col))| Ok((*idx, binder.bind_expr(expr)?.coerce_to(col)? )))
+            .map(|(expr, (idx, col))| {
+                let bound_expr = binder.bind_expr(expr)?.coerce_to(col)?;
+                if !bound_expr.is_constant() { return Err(UserErr::NonConstVal)? }
+                Ok((*idx, bound_expr))
+            })
             .collect::<DbResult<_>>()?;
+
+
+        // iterate over schema, either adding expression or Null so that row is schema length
+        let expanded: Vec<BoundExpr> = (0..binder.table.schema.0.len())
+            .map(|i| bound.remove(&i).unwrap_or(BoundExpr::Literal(None)))
+            .collect();
+
+        values.push(expanded);
     }
 
-    for column in binder.table.schema.0 {
-    }
-    
     Ok(BoundInsert { table: binder.table.tid, values })
 }
 
@@ -338,9 +369,17 @@ fn bind_update(statement: Update, catalog: &Catalog) -> DbResult<BoundUpdate> {
         name: &statement.table.alias.unwrap_or(statement.table.name),
     };
 
-    let assignments = statement.assignments.into_iter()
-        .map(|assignment| { binder.bind_assignment(assignment) })
-        .collect::<DbResult<Vec<_>>>()?;
+    let mut targets: HashSet<usize> = HashSet::new();
+    let mut assignments = Vec::new();
+    for assignment in statement.assignments {
+        let (col_id, column) = binder.bind_assignment(assignment)?;
+
+        if !targets.insert(col_id) {
+            return Err(UserErr::DuplicateCol(binder.table.schema.0[col_id].name.clone()))?;
+        }
+
+        assignments.push((col_id, column));
+    }
 
     let filter = statement.filter.map(|expr| binder.bind_filter(expr)).transpose()?;
 
@@ -376,8 +415,16 @@ fn unify(left: BoundExpr, right: BoundExpr) -> DbResult<(BoundExpr, BoundExpr)> 
 
     let mismatch = || UserErr::TypeMismatch { left: lt, right: rt };
 
-    // for edge case, try lt to rt and rt to lt, currently fails sometimes for lt to rt
     match (left, right) {
+        (BoundExpr::Literal(Some(l)), BoundExpr::Literal(Some(r))) => {
+            match l.clone().coerce(rt) {
+                Some(l) => Ok((BoundExpr::Literal(Some(l)), BoundExpr::Literal(Some(r)))),
+                None => {
+                    let r = r.coerce(lt).ok_or_else(mismatch)?;
+                    Ok((BoundExpr::Literal(Some(l)), BoundExpr::Literal(Some(r))))
+                },
+            }
+        },
         (BoundExpr::Literal(Some(v)), right) => {
             let v = v.coerce(rt).ok_or_else(mismatch)?;
             Ok((BoundExpr::Literal(Some(v)), right))
