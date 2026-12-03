@@ -67,6 +67,25 @@ impl Executor for SeqScan {
     }
 }
 
+pub struct Filter {
+    input: Box<dyn Executor>,
+    pred: BoundExpr,
+}
+
+impl Filter {
+    pub fn new(input: Box<dyn Executor>, predicate: BoundExpr) -> Self {
+        Self { input, pred: predicate }
+    }
+}
+
+impl Executor for Filter {
+    pub fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
+        while let Some(row) = self.input.next(store) {
+            self.pred.eval(row)
+        }
+    }
+}
+
 pub struct Project {
     input: Box<dyn Executor>,
     exprs: Vec<BoundExpr>,
@@ -77,9 +96,6 @@ impl Project {
     pub fn new(operator: Box<dyn Executor>, columns: Vec<String>, exprs: Vec<BoundExpr>) -> Self {
         Self { input: operator, exprs, names: columns }
     }
-}
-
-pub struct Filter {
 }
 
 pub struct Values {

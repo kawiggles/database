@@ -8,7 +8,7 @@ use crate::{
     },
     store::{
         catalog::Catalog,
-        relation::{schema::{Type, Column}, table::Table},
+        relation::{schema::{Type, Column}, table::Table, Row},
         value::Value,
     },
 };
@@ -107,6 +107,12 @@ impl BoundExpr {
             Self::IsNull { expr, .. } => expr.is_constant(),
             Self::Unary { expr, .. } => expr.is_constant(),
             Self::Binary { left, right, .. } => left.is_constant() && right.is_constant(),
+        }
+    }
+
+    // TODO
+    pub fn eval(&self, row: Row) -> DbResult<Option<Value>> {
+        match self {
         }
     }
 }
