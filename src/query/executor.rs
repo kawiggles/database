@@ -1,11 +1,16 @@
 use std::vec::IntoIter;
+use std::cmp::Ordering;
 
 use crate::{
-    errors::{DbResult},
-    query::binder::{BoundExpr, BoundStatement},
+    errors::{DbResult, UserErr},
+    query::{
+        ast::{BOp, UOp},
+        binder::{BoundExpr, BoundStatement},
+    },
     store::{
         Store,
         relation::{Row, schema::Type},
+        value::Value,
     },
 };
 
@@ -22,7 +27,7 @@ pub enum QueryResult {
 }
 
 trait Executor {
-    pub fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>>;
+    fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>>;
 }
 
 pub fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult> {
@@ -45,7 +50,7 @@ pub struct SeqScan{
 }
 
 impl SeqScan {
-    pub fn new(table: usize) -> DbResult<Self> {
+    fn new(table: usize) -> DbResult<Self> {
         Ok(Self { table, rows: None })
     }
 }
@@ -73,16 +78,21 @@ pub struct Filter {
 }
 
 impl Filter {
-    pub fn new(input: Box<dyn Executor>, predicate: BoundExpr) -> Self {
+    fn new(input: Box<dyn Executor>, predicate: BoundExpr) -> Self {
         Self { input, pred: predicate }
     }
 }
 
 impl Executor for Filter {
-    pub fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
-        while let Some(row) = self.input.next(store) {
-            self.pred.eval(row)
+    fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
+        while let Some(row) = self.input.next(store)? {
+            match eval(&self.pred, &row)? {
+                Some(Value::Bool(true)) => return Ok(Some(row)),
+                Some(Value::Bool(false)) | None => continue,
+                Some(_) => unreachable!()
+            }
         }
+        Ok(None)
     }
 }
 
@@ -108,4 +118,103 @@ pub struct Update {
 }
 
 pub struct Delete {
+}
+
+fn eval(expr: &BoundExpr, row: &Row) -> DbResult<Option<Value>> {
+    match expr {
+        BoundExpr::Column { index, .. } => Ok(row.0[*index].clone()),
+        BoundExpr::Literal(v) => Ok(v.clone()),
+        BoundExpr::IsNull { expr, negated } => {
+            let is_null = eval(expr, row)?.is_none();
+            Ok(Some(Value::Bool(is_null != *negated)))
+        }
+        BoundExpr::Unary { op, expr } => match eval(expr, row)? {
+            Some(v) => eval_unary(op, v).map(Some),
+            None => Ok(None)
+        }
+        BoundExpr::Binary { left, op: BOp::And, right } => eval_logic(left, right, row, false),
+        BoundExpr::Binary { left, op: BOp::Or, right } => eval_logic(left, right, row, true),
+        BoundExpr::Binary { left, op, right } => {
+            let (Some(l), Some(r)) = (eval(left, row)?, eval(right, row)?) else { return Ok(None) };
+            eval_binary(op, l, r).map(Some)
+        }
+    }
+}
+
+fn eval_unary(op: &UOp, value: Value) -> DbResult<Value> {
+    // for info on unreachables, check Binder::bind_unary() in binder.rs
+    match op {
+        UOp::Neg => match value {
+            Value::Int(n) => n.checked_neg().map(Value::Int).ok_or(Err(UserErr::Math)?),
+            Value::Float(n) => Ok(Value::Float(-n)),
+            _ => unreachable!()
+        }
+        UOp::Pos => Ok(value), // Doesn't do anything right now
+        UOp::Not => match value {
+            Value::Bool(b) => Ok(Value::Bool(!b)),
+            _ => unreachable!()
+        }
+    }
+}
+
+fn eval_logic(left: &BoundExpr, right: &BoundExpr, row: &Row, or: bool) -> DbResult<Option<Value>> {
+    let l = as_bool(eval(left, row)?)?;
+    if l == Some(or) { return Ok(Some(Value::Bool(or))) } // or returns true, and returns false
+    let r = as_bool(eval(right, row)?)?;
+    Ok(match (l, r) {
+        (_, Some(b)) if b == or => Some(Value::Bool(or)), // basically does what l == Some(or) does
+        (Some(_), Some(_)) => Some(Value::Bool(!or)), // not or because got past both checks
+        _ => None,
+    })
+}
+
+fn as_bool(value: Option<Value>) -> DbResult<Option<bool>> {
+    match value {
+        Some(Value::Bool(b)) => Ok(Some(b)),
+        None => Ok(None),
+        Some(_) => Err(UserErr::Math)?,
+    }
+}
+
+fn eval_binary(op: &BOp, left: Value, right: Value) -> DbResult<Value> {
+    match op {
+        BOp::Add | BOp::Sub | BOp::Mul | BOp::Div => arith(op, left, right),
+        _ => {
+            let ord = compare(&left, &right)?;
+            let cmp = match op {
+                BOp::Eq => ord.is_eq(),
+                BOp::NotEq => ord.is_ne(),
+                BOp::Lt => ord.is_lt(),
+                BOp::LtEq => ord.is_le(),
+                BOp::Gt => ord.is_gt(),
+                BOp::GtEq => ord.is_ge(),
+                _ => unreachable!()
+            };
+            Ok(Value::Bool(cmp))
+        }
+    }
+}
+
+fn arith(op: &BOp, left: Value, right: Value) -> DbResult<Value> {
+    match (left, right) {
+        (Value::Int(a), Value::Int(b)) => {
+        }
+        (Value::Uint(a), Value::Uint(b)) => {
+        }
+        (Value::Float(a), Value::Float(b)) => {
+        }
+        _ => Err(UserErr::Math)?
+    }
+}
+
+fn compare(left: &Value, right: &Value) -> DbResult<Ordering> {
+    match (left, right) {
+        (Value::Int(a), Value::Int(b)) => Ok(a.cmp(b)),
+        (Value::Uint(a), Value::Uint(b)) => Ok(a.cmp(b)),
+        (Value::Float(a), Value::Float(b)) => Ok(a.partial_cmp(b).ok_or(UserErr::Math)?),
+        (Value::Text(a), Value::Text(b)) => Ok(a.cmp(b)),
+        (Value::Bool(a), Value::Bool(b)) => Ok(a.cmp(b)),
+        (Value::Blob(a), Value::Blob(b)) => Ok(a.cmp(b)),
+        _ => Err(UserErr::Math)?
+    }
 }

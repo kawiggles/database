@@ -109,12 +109,6 @@ impl BoundExpr {
             Self::Binary { left, right, .. } => left.is_constant() && right.is_constant(),
         }
     }
-
-    // TODO
-    pub fn eval(&self, row: Row) -> DbResult<Option<Value>> {
-        match self {
-        }
-    }
 }
 
 #[derive(Debug, PartialEq)]

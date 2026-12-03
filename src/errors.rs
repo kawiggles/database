@@ -199,6 +199,8 @@ pub enum UserErr {
     MissingCol(String),
     #[error("Value expression is not a constant")]
     NonConstVal,
+    #[error("Math done screwed up cause computers, and I'm too lazy to write a detailed error")]
+    Math,
 }
 
 pub type UserResult<T> = std::result::Result<T, UserErr>;
