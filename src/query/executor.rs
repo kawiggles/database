@@ -9,7 +9,7 @@ use crate::{
     },
     store::{
         Store,
-        relation::{Row, schema::Type},
+        relation::{Row, schema::{Type, Column, Schema}},
         value::Value,
     },
 };
@@ -22,7 +22,7 @@ pub enum QueryResult {
     },
     Command {
         tag: &'static str,
-        count: Option<usize>
+        count: Option<usize>,
     },
 }
 
@@ -33,8 +33,8 @@ trait Executor {
 pub fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult> {
     match statement {
         BoundStatement::Create(c) => {
-            let schema = ;
-            let tid = store.catalog.create_table(&c.name, schema, &mut store.pager)?;
+            store.catalog.create_table(&c.name, c.columns, &mut store.pager)?;
+            Ok(QueryResult::Command { tag: "CREATE TABLE", count: None })
         },
         BoundStatement::Drop(d) => todo!(),
         BoundStatement::Select(s) => todo!(),
@@ -145,7 +145,7 @@ fn eval_unary(op: &UOp, value: Value) -> DbResult<Value> {
     // for info on unreachables, check Binder::bind_unary() in binder.rs
     match op {
         UOp::Neg => match value {
-            Value::Int(n) => n.checked_neg().map(Value::Int).ok_or(Err(UserErr::Math)?),
+            Value::Int(n) => Ok(n.checked_neg().map(Value::Int).ok_or(UserErr::Math)?),
             Value::Float(n) => Ok(Value::Float(-n)),
             _ => unreachable!()
         }
@@ -172,7 +172,7 @@ fn as_bool(value: Option<Value>) -> DbResult<Option<bool>> {
     match value {
         Some(Value::Bool(b)) => Ok(Some(b)),
         None => Ok(None),
-        Some(_) => Err(UserErr::Math)?,
+        Some(_) => unreachable!()
     }
 }
 
@@ -198,10 +198,35 @@ fn eval_binary(op: &BOp, left: Value, right: Value) -> DbResult<Value> {
 fn arith(op: &BOp, left: Value, right: Value) -> DbResult<Value> {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => {
+            let out = match op {
+                BOp::Add => a.checked_add(b),
+                BOp::Sub => a.checked_sub(b),
+                BOp::Mul => a.checked_mul(b),
+                BOp::Div => a.checked_div(b),
+                _ => unreachable!()
+            };
+            Ok(out.map(Value::Int).ok_or(UserErr::Math)?)
         }
         (Value::Uint(a), Value::Uint(b)) => {
+            let out = match op {
+                BOp::Add => a.checked_add(b),
+                BOp::Sub => a.checked_sub(b),
+                BOp::Mul => a.checked_mul(b),
+                BOp::Div => a.checked_div(b),
+                _ => unreachable!()
+            };
+            Ok(out.map(Value::Uint).ok_or(UserErr::Math)?)
         }
         (Value::Float(a), Value::Float(b)) => {
+            let out = match op {
+                BOp::Add => a + b,
+                BOp::Sub => a - b,
+                BOp::Mul => a * b,
+                BOp::Div => a / b,
+                _ => unreachable!()
+            };
+            if !out.is_finite() { return Err(UserErr::Math)? }
+            Ok(Value::Float(out))
         }
         _ => Err(UserErr::Math)?
     }
@@ -215,6 +240,6 @@ fn compare(left: &Value, right: &Value) -> DbResult<Ordering> {
         (Value::Text(a), Value::Text(b)) => Ok(a.cmp(b)),
         (Value::Bool(a), Value::Bool(b)) => Ok(a.cmp(b)),
         (Value::Blob(a), Value::Blob(b)) => Ok(a.cmp(b)),
-        _ => Err(UserErr::Math)?
+        _ => unreachable!()
     }
 }

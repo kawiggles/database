@@ -1,10 +1,10 @@
 use crate::{
-    errors::{DbResult, UserErr, UserResult, StoreErr, TableDefErr},
+    errors::{DbResult, DbErr, UserErr, UserResult, StoreErr, TableDefErr},
     store::{
         bptree::BpTree,
         pager::{DataPage, Pager, page::PageId},
         relation::{
-            schema::{Column, Schema, Type},
+            schema::{ColumnDef, Column, Schema, Type},
             table::Table,
         },
     },
@@ -138,11 +138,12 @@ impl Catalog {
         self.tables.get(&tid).ok_or(UserErr::NoTable)
     }
 
-    pub fn create_table(&mut self, name: &str, schema: Schema, pager: &mut Pager) -> DbResult<usize> {
+    pub fn create_table(&mut self, name: &str, defs: Vec<ColumnDef>, pager: &mut Pager) -> DbResult<usize> {
+        let tid = self.next_tid;
+        let schema = Schema::new(defs, tid);
         schema.validate()?;
 
-        let tid = self.next_tid;
-        let new_table = Table::new(tid, name, schema.clone(), pager)?;
+        let mut new_table = Table::new(tid, name, schema, pager)?;
         
         if self.names.contains_key(name) {
             return Err(UserErr::TableDefErr(TableDefErr::TableExists(name.into())))?;
@@ -153,11 +154,13 @@ impl Catalog {
 
         let attr = self.tables.get_mut(&ATTR_TID).ok_or(StoreErr::NoAttr)?;
 
-        for (i, mut col) in schema.0.into_iter().enumerate() {
-            col.tid = tid;
-            col.attnum = i;
-            attr.insert((&col).into(), pager)?;
-        }
+        new_table.schema.0.iter().enumerate()
+            .try_for_each(|(i, col)| {
+                col.tid = tid;
+                col.attnum = i;
+                attr.insert((col).into(), pager)?;
+                Ok::<(), DbErr>(())
+            })?;
 
         self.tables.insert(tid, new_table);
         self.names.insert(name.into(), tid);
@@ -166,7 +169,7 @@ impl Catalog {
         Ok(tid)
     }
 
-    pub fn delete_table(&mut self, tid: usize, pager: &mut Pager) -> DbResult<()> {
+    pub fn drap_table(&mut self, tid: usize, pager: &mut Pager) -> DbResult<()> {
         if let Some(table) = self.tables.get_mut(&tid) {
             let mut tree = BpTree::open(table.tree_root);
             

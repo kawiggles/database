@@ -1,14 +1,17 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    errors::{DbResult, UserErr},
+    errors::{DbResult, UserErr, TableDefErr},
     query::ast::{
         Create, Drop, Select, Insert, Update, Delete,
         BOp, Expr, Literal, Op, Projection, Statement, UOp, Assignment
     },
     store::{
         catalog::Catalog,
-        relation::{schema::{Type, Column}, table::Table, Row},
+        relation::{
+            schema::{Type, Column, ColumnDef},
+            table::Table
+        },
         value::Value,
     },
 };
@@ -25,8 +28,7 @@ pub(super) enum BoundStatement {
 #[derive(Debug, PartialEq)]
 pub(super) struct BoundCreate {
     pub(super) name: String,
-    pub(super) columns: Vec<BoundDefinition>,
-    pub(super) primary_key: Option<Vec<usize>>,
+    pub(super) columns: Vec<ColumnDef>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -224,13 +226,6 @@ impl Binder<'_> {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct BoundDefinition {
-    name: String,
-    ty: Type,
-    nullable: bool,
-}
-
-#[derive(Debug, PartialEq)]
 pub(super) struct BoundProjection {
     expr: BoundExpr,
     name: String, // alias or column name
@@ -254,30 +249,24 @@ fn bind_create(statement: Create, catalog: &Catalog) -> DbResult<BoundCreate> {
         return Err(UserErr::TableExists)?;
     }
 
-    let mut primary_key: Option<Vec<usize>> = None;
     let mut columns = Vec::new();
     let mut col_names: HashSet<&str> = HashSet::new();
     for (i, def) in statement.columns.iter().enumerate() {
-        if def.primary {
-            if let Some(keys) = &mut primary_key {
-                keys.push(i);
-            } else {
-                primary_key = Some(vec![i]);
-            }
-        }
-
         if !col_names.insert(&def.name) {
             return Err(UserErr::DuplicateCol(def.name.clone()))?;
         } else {
-            columns.push(BoundDefinition {
+            columns.push(ColumnDef {
                 name: def.name.clone(),
                 ty: def.ty,
+                is_key: def.primary,
                 nullable: !def.not_null && !def.primary,
             });
         }
     }
 
-    Ok(BoundCreate { name: statement.name, columns, primary_key })
+    if !columns.iter().any(|c| c.is_key) { return Err(UserErr::TableDefErr(TableDefErr::NoKey))? }
+
+    Ok(BoundCreate { name: statement.name, columns })
 }
 
 fn bind_drop(statement: Drop, catalog: &Catalog) -> DbResult<BoundDrop> {
@@ -449,17 +438,26 @@ mod tests {
     };
     use tempfile::NamedTempFile;
 
-    fn init_catalog() -> (Pager, Catalog) {
+    fn init_table() -> (Catalog, usize) {
         let file = NamedTempFile::new().unwrap();
         let mut pager = Pager::new(file.path().to_str().unwrap()).unwrap(); // trust me bro
-        let catalog = Catalog::init(&mut pager).unwrap();
+        let mut catalog = Catalog::init(&mut pager).unwrap();
 
-        (pager, catalog)
+        let cols = vec![
+            ColumnDef { name: "col1".into(), ty: Type::Uint, is_key: true, nullable: false},
+            ColumnDef { name: "col2".into(), ty: Type::Text, is_key: false, nullable: false},
+        ];
+
+        let tid = catalog.create_table("table", cols, &mut pager).unwrap();
+
+        (catalog, tid)
     }
 
     #[test]
     fn bind_basic_create() {
-        let (_, catalog) = init_catalog();
+        let file = NamedTempFile::new().unwrap();
+        let mut pager = Pager::new(file.path().to_str().unwrap()).unwrap();
+        let catalog = Catalog::init(&mut pager).unwrap();
 
         let create = Create {
             name: "test".into(),
@@ -473,10 +471,9 @@ mod tests {
         let expected = BoundCreate {
             name: "test".into(),
             columns: vec![
-                BoundDefinition { name: "col1".into(), ty: Type::Uint, nullable: false },
-                BoundDefinition { name: "col2".into(), ty: Type::Text, nullable: true },
+                ColumnDef { name: "col1".into(), ty: Type::Uint, is_key: true, nullable: false },
+                ColumnDef { name: "col2".into(), ty: Type::Text, is_key: false, nullable: true },
             ],
-            primary_key: Some(vec![0])
         };
 
         assert_eq!(bound, expected)
@@ -484,14 +481,7 @@ mod tests {
 
     #[test]
     fn bind_basic_drop() {
-        let (mut pager, mut catalog) = init_catalog();
-        let cols: &[(&str, Type, bool)] = &[
-            ("col1", Type::Uint, true),
-            ("col2", Type::Text, false),
-        ];
-
-        let schema = Schema::from_static(cols, 3);
-        let tid = catalog.create_table("table", schema, &mut pager).unwrap();
+        let (catalog, tid) = init_table();
 
         let drop = Drop { table: TableRef { name: "table".into(), alias: None } };
 
@@ -503,15 +493,7 @@ mod tests {
 
     #[test]
     fn bind_basic_select() {
-        let (mut pager, mut catalog) = init_catalog();
-
-        let cols: &[(&str, Type, bool)] = &[
-            ("col1", Type::Uint, true),
-            ("col2", Type::Text, false),
-        ];
-
-        let schema = Schema::from_static(cols, 3);
-        let tid = catalog.create_table("table", schema, &mut pager).unwrap();
+        let (catalog, tid) = init_table();
 
         let select = Select {
             projections: vec![Projection::Wildcard],
@@ -540,15 +522,7 @@ mod tests {
 
     #[test]
     fn bind_basic_insert() {
-        let (mut pager, mut catalog) = init_catalog();
-
-        let cols: &[(&str, Type, bool)] = &[
-            ("col1", Type::Uint, true),
-            ("col2", Type::Text, false),
-        ];
-
-        let schema = Schema::from_static(cols, 3);
-        let tid = catalog.create_table("table", schema, &mut pager).unwrap();
+        let (catalog, tid) = init_table();
 
         let insert = Insert {
             table: TableRef { name: "table".into(), alias: None },
@@ -573,15 +547,7 @@ mod tests {
 
     #[test]
     fn bind_basic_update() {
-        let (mut pager, mut catalog) = init_catalog();
-
-        let cols: &[(&str, Type, bool)] = &[
-            ("col1", Type::Uint, true),
-            ("col2", Type::Text, false),
-        ];
-
-        let schema = Schema::from_static(cols, 3);
-        let tid = catalog.create_table("table", schema, &mut pager).unwrap();
+        let (catalog, tid) = init_table();
 
         let update = Update {
             table: TableRef { name: "table".into(), alias: None },
@@ -603,15 +569,7 @@ mod tests {
 
     #[test]
     fn bind_basic_delete() {
-        let (mut pager, mut catalog) = init_catalog();
-
-        let cols: &[(&str, Type, bool)] = &[
-            ("col1", Type::Uint, true),
-            ("col2", Type::Text, false),
-        ];
-
-        let schema = Schema::from_static(cols, 3);
-        let tid = catalog.create_table("table", schema, &mut pager).unwrap();
+        let (catalog, tid) = init_table();
 
         let delete = Delete { table: TableRef { name: "table".into(), alias: None }, filter: None };
 

@@ -39,6 +39,15 @@ impl TryFrom<usize> for Type {
     }
 }
 
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct ColumnDef {
+    pub name: String,
+    pub ty: Type,
+    pub is_key: bool,
+    pub nullable: bool,
+}
+
 #[derive(Debug, PartialEq, Clone)]
 pub struct Column {
     pub tid: usize,
@@ -97,6 +106,15 @@ impl Schema {
             nullable: false,
             is_dead: false,
         }).collect())
+    }
+
+    pub fn new(defs: Vec<ColumnDef>, tid: usize) -> Self {
+        Self(defs.into_iter().enumerate()
+            .map(|(attnum, d)| Column {
+                tid, attnum,
+                name: d.name, ty: d.ty, is_key: d.is_key, nullable: d.nullable,
+                is_dead: false
+            }).collect())
     }
 
     /// Generates a key for a row using this schema
