@@ -62,8 +62,8 @@ impl Catalog {
         let mut class = Table::new(CLASS_TID, "class_catalog", schemas[0].clone(), pager)?;
         let mut attr = Table::new(ATTR_TID, "attr_catalog", schemas[1].clone(), pager)?;
 
-        class.insert((&class).into(), pager)?;
-        class.insert((&attr).into(), pager)?;
+        class.insert(&Row::from(&class), pager)?;
+        class.insert(&Row::from(&attr), pager)?;
 
         let mut next_tid: usize = 0;
         for schema in schemas {
@@ -71,7 +71,7 @@ impl Catalog {
             for (i, mut col) in schema.0.into_iter().enumerate() {
                 col.tid = next_tid;
                 col.attnum = i;
-                attr.insert((&col).into(), pager)?;
+                attr.insert(&Row::from(&col), pager)?;
             }
         }
 
@@ -132,6 +132,10 @@ impl Catalog {
         self.tables.get(&tid).ok_or(UserErr::NoTable)
     }
 
+    pub fn lookup_by_tid_mut(&mut self, tid: usize) -> UserResult<&mut Table> {
+        self.tables.get_mut(&tid).ok_or(UserErr::NoTable)
+    }
+
     pub fn lookup_by_name(&self, name: &str) -> UserResult<&Table> {
         let tid = self.names.get(name).ok_or(UserErr::NoTable)?;
         self.tables.get(&tid).ok_or(UserErr::NoTable)
@@ -150,10 +154,10 @@ impl Catalog {
         }
 
         let class = self.tables.get_mut(&CLASS_TID).ok_or(StoreErr::NoClass)?;
-        class.insert((&new_table).into(), pager)?;
+        class.insert(&Row::from(&new_table), pager)?;
 
         let attr = self.tables.get_mut(&ATTR_TID).ok_or(StoreErr::NoAttr)?;
-        new_table.schema.0.iter().try_for_each(|col| attr.insert(col.into(), pager))?;
+        new_table.schema.0.iter().try_for_each(|col| attr.insert(&Row::from(col), pager))?;
 
         self.tables.insert(tid, new_table);
         self.names.insert(name.into(), tid);

@@ -195,7 +195,7 @@ impl Schema {
     }
 
     // TODO: check values here instead of outside of function
-    pub fn encode(&self, entries: Row) -> StoreResult<Vec<u8>> {
+    pub fn encode(&self, entries: &Row) -> StoreResult<Vec<u8>> {
         let mut bytes: Vec<u8> = Vec::new();
         let mut bitmap = vec![0u8; self.0.len().div_ceil(8)];
 
@@ -286,7 +286,7 @@ mod tests {
             None
         ]);
 
-        let encoded = schema.encode(vals.clone()).unwrap();
+        let encoded = schema.encode(&vals).unwrap();
         assert_eq!(vals, schema.decode(&encoded).unwrap());
     }
 

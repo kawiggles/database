@@ -49,9 +49,10 @@ impl Table {
     /// Inserts a Row into a datapage, and then inserts the associated Rid into the Table b+ tree
     /// Caller must check if active_data is different and update the catalog accordingly
     // this may need to return replaced bytes/rows
-    pub fn insert(&mut self, row: Row, pager: &mut Pager) -> DbResult<()> {
+    // TODO: change this to upsert and add a new insert method which fails on duplicates.
+    pub fn insert(&mut self, row: &Row, pager: &mut Pager) -> DbResult<()> {
         let key = self.schema.gen_key(&row)?;
-        let bytes = self.schema.encode(row)?;
+        let bytes = self.schema.encode(&row)?;
 
 
         let rid = if bytes.len() > MAX_FREE_SPACE {
@@ -155,11 +156,5 @@ mod tests {
         let catalog = Catalog::init(&mut pager).unwrap();
 
         (catalog, pager)
-    }
-
-    #[test]
-    fn table_new() {
-        let (mut catalog, mut pager) = setup();
-    
     }
 }

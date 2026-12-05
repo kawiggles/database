@@ -9,7 +9,7 @@ use crate::{
     },
     store::{
         Store,
-        relation::{Row, schema::Type},
+        relation::{Row, schema::Type, table::Table},
         value::Value,
     },
 };
@@ -87,6 +87,7 @@ impl Filter {
 }
 
 impl Executor for Filter {
+    /// filters a row before evaluation against a predicate, needs to come before Project
     fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
         while let Some(row) = self.input.next(store)? {
             match eval(&self.pred, &row)? {
@@ -111,16 +112,87 @@ impl Project {
     }
 }
 
-pub struct Values {
+impl Executor for Project {
+    /// evaluates an expression or set of expressions for a given row
+    fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
+        let Some(row) = self.input.next(store)? else { return Ok(None) };
+
+        let vals = self.exprs.iter()
+            .map(|expr| eval(&expr, &row))
+            .collect::<DbResult<Vec<_>>>()?;
+
+        Ok(Some(Row(vals)))
+    }
+}
+
+pub struct Values(IntoIter<Vec<BoundExpr>>);
+
+impl Values {
+    fn new(exprs: Vec<Vec<BoundExpr>>) -> Self {
+        Self(exprs.into_iter())
+    }
+}
+
+impl Executor for Values {
+    fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
+        let Some(exprs) = self.0.next() else { return Ok(None) };
+        
+        let vals = exprs.iter()
+            .map(|expr| eval(&expr, &Row(Vec::new())))
+            .collect::<DbResult<Vec<_>>>()?;
+
+        Ok(Some(Row(vals)))
+    }
 }
 
 pub struct Insert {
+    input: Box<dyn Executor>,
+    table: usize,
+}
+
+impl Insert {
+    fn new(operator: Box<dyn Executor>, table: usize) -> Self {
+        Self { input: operator, table }
+    }
+}
+
+impl Executor for Insert {
+    fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
+        let Some(row) = self.input.next(store)? else { return Ok(None) };
+
+        store.catalog.lookup_by_tid_mut(self.table)?.insert(&row, &mut store.pager)?;
+        Ok(Some(row))
+    }
 }
 
 pub struct Update {
+    input: Box<dyn Executor>,
+    table: usize,
+    assignments: Vec<(usize, BoundExpr)>
+}
+
+impl Update {
+    fn new(operator: Box<dyn Executor>, table: usize, assignments: Vec<(usize, BoundExpr)>) -> Self {
+        Self { input: operator, table, assignments }
+    }
+}
+
+impl Executor for Update {
+    fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
+        let table = store.catalog.lookup_by_tid_mut(self.table)?;
+
+        if let Some(old) = self.input.next(store)? {
+            let mut new = old.clone();
+            for (id, expr) in &self.assignments {
+                new.0[*id] = eval(expr, &old)?;
+            }
+            Ok(Some(new))
+        } else { Ok(None) }
+    }
 }
 
 pub struct Delete {
+    input: Box<dyn Executor>,
 }
 
 fn eval(expr: &BoundExpr, row: &Row) -> DbResult<Option<Value>> {

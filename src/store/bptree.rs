@@ -164,7 +164,6 @@ impl BpTree {
 
         if page.free_space() != None {
             pager.write(page)?;
-            pager.flush()?;
             return Ok(replaced);
         }
 
@@ -175,7 +174,6 @@ impl BpTree {
 
         if page.header().id == self.root {
             self.assign_root(page, pager, &carry.0, carry.1)?;
-            pager.flush()?;
             return Ok(replaced);
         }
         pager.write(page)?;
@@ -198,7 +196,6 @@ impl BpTree {
             } else { pager.write(parent)?; }
         }
 
-        pager.flush()?;
         Ok(replaced)
     }
 
@@ -280,7 +277,6 @@ impl BpTree {
                 if borrowed {
                     pager.write(parent)?;
                     pager.write(leaf)?;
-                    pager.flush()?;
                     return Ok(removed);
                 } else { // Merge logic, boy howdy
                     if pos < parent.children.len() - 1 { // right sibling first, better complexity
@@ -316,7 +312,6 @@ impl BpTree {
             }
         } else {
             pager.write(leaf)?;
-            pager.flush()?;
             return Ok(removed);
         }
 
@@ -360,7 +355,6 @@ impl BpTree {
                     if borrowed {
                         pager.write(parent)?;
                         pager.write(page)?;
-                        pager.flush()?;
                         break;
                     } else { // Merge logic, boy howdy
                         if pos < parent.children.len() - 1 { // right sibling first, better complexity
@@ -425,7 +419,6 @@ impl BpTree {
             }
         }
 
-        pager.flush()?;
         Ok(removed)
     }
 
