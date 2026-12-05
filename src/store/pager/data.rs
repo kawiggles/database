@@ -102,7 +102,7 @@ impl DataPage {
         Ok(bytes)
     }
 
-    /// Use to delete contents of overflowpages
+    /// Use to delete contents of OverflowPages
     pub fn delete_overflow(&mut self, pager: &mut Pager) -> StoreResult<Vec<u8>> {
         let mut data: Vec<u8> = Vec::new();
 
@@ -131,7 +131,6 @@ impl DataPage {
         }
 
         self.refresh_header();
-
         Ok(data)
     }
 

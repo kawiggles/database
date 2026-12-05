@@ -201,6 +201,8 @@ pub enum UserErr {
     NonConstVal,
     #[error("Math done screwed up cause computers, and I'm too lazy to write a detailed error")]
     Math,
+    #[error("Dropping catalog tables is not allowed")]
+    CatalogTableDrop,
 }
 
 pub type UserResult<T> = std::result::Result<T, UserErr>;

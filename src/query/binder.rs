@@ -32,7 +32,7 @@ pub(super) struct BoundCreate {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct BoundDrop(usize);
+pub(super) struct BoundDrop(pub(super) usize);
 
 #[derive(Debug, PartialEq)]
 pub(super) struct BoundSelect {

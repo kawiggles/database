@@ -19,10 +19,14 @@ pub struct BpTree {
 impl BpTree {
     // will eventually need to come up with a method for creating a new bp tree from a list of keys
     // or merging two trees (join operation). That'll be an implementation of merge sort, yay.
+    /// Opens an existing B+ tree, identified by the PageId of the root node of the tree.
     pub fn open(root: PageId) -> Self {
         BpTree { root }
     }
 
+
+    /// Creates a new B+ tree by allocating a new empty LeafPage root
+    /// Caller is responsible for calling pager.flush()
     pub fn create(pager: &mut Pager) -> DbResult<Self> {
         let root = pager.alloc();
         let leaf = LeafPage::new_empty(root);
@@ -30,12 +34,28 @@ impl BpTree {
         Ok(BpTree { root: root })
     }
 
+    /// Walks B+ tree freeing nodes. Call after freeing associated DataPages
+    pub fn free_all(self, pager: &mut Pager) -> DbResult<()> {
+        let mut pages = vec![self.root];
+        while let Some(id) = pages.pop() {
+            match pager.read_any(id)? {
+                AnyPage::Branch(branch) => {
+                    pages.extend(branch.children);
+                    pager.free(id)?;
+                },
+                AnyPage::Leaf(_) => pager.free(id)?,
+                p => return Err(StoreErr::UnexpectedPagetype(p.pagetype()))?
+            }
+        }
+        
+        Ok(())
+    }
+
     // really want to make this a property of the b+ tree for O(1) time
     pub fn get(&self, key: &str, pager: &mut Pager) -> DbResult<Rid> {
         let mut current = self.root;
         loop {
-            let page = pager.read_any(current)?;
-            match page {
+            match pager.read_any(current)? {
                 AnyPage::Branch(branch) => {
                     let i = match branch.keys.binary_search_by(|probe| probe.as_str().cmp(key)) {
                         Ok(i) => i + 1, // On a hit, go to the right
@@ -50,7 +70,7 @@ impl BpTree {
 
                     return Ok(leaf.rids[index]);
                 },
-                _ => return Err(StoreErr::UnexpectedPagetype(page.pagetype()))?,
+                p => return Err(StoreErr::UnexpectedPagetype(p.pagetype()))?,
             }
         }
     }
@@ -58,8 +78,7 @@ impl BpTree {
     pub fn contains(&self, key: &str, pager: &mut Pager) -> DbResult<bool> {
         let mut current = self.root;
         loop {
-            let page = pager.read_any(current)?;
-            match page {
+            match pager.read_any(current)? {
                 AnyPage::Branch(branch) => {
                     let i = match branch.keys.binary_search_by(|probe| probe.as_str().cmp(key)) {
                         Ok(i) => i + 1, // On a hit, go to the right
@@ -73,7 +92,7 @@ impl BpTree {
                         .map(|_| { return true; })
                         .unwrap_or(false));
                 },
-                _ => return Err(StoreErr::UnexpectedPagetype(page.pagetype()))?,
+                p => return Err(StoreErr::UnexpectedPagetype(p.pagetype()))?,
             }
         }
     }
@@ -81,11 +100,10 @@ impl BpTree {
     fn first_leaf(&self, pager: &mut Pager) -> StoreResult<PageId> {
         let mut current = self.root;
         loop {
-            let page = pager.read_any(current)?;
-            match page {
+            match pager.read_any(current)? {
                 AnyPage::Leaf(_) => return Ok(current),
                 AnyPage::Branch(branch) => current = branch.children[0],
-                _ => return Err(StoreErr::UnexpectedPagetype(page.pagetype())),
+                p => return Err(StoreErr::UnexpectedPagetype(p.pagetype())),
             }
         }
     }

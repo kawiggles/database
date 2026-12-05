@@ -184,6 +184,7 @@ impl Pager {
 
     /// Clear out the dirty cache and write it to disk.
     pub fn flush(&mut self) -> StoreResult<()> {
+        // TODO: also write DbHeader metadata here, crash safety
         let cache = std::mem::take(&mut self.dirty_cache);
 
         for (id, page) in cache {
@@ -215,6 +216,7 @@ impl Pager {
     }
 
     /// Delete a page by PageId, cache invalidation issues happen here.
+    /// Caller is responsible for calling pager.flush()
     pub fn free(&mut self, id: PageId) -> StoreResult<()> {
         if let Some(prev_id) = self.free_list.last().copied() {
             let mut free_page = self.read::<FreePage>(prev_id)?;
@@ -224,8 +226,6 @@ impl Pager {
 
         self.write::<FreePage>(FreePage::new(id))?;
         self.free_list.push(id);
-
-        self.flush()?;
 
         Ok(())
     }

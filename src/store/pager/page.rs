@@ -20,7 +20,7 @@ pub trait Page: Sized {
     fn deserialize(header: PageHeader, cursor: &mut PageCursor) -> StoreResult<Self>;
 }
 
-#[derive(Eq, Hash, PartialEq, Clone, Copy, Debug)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Debug)]
 pub struct PageId(pub NonZeroUsize);
 
 pub const PAGEID_SIZE: usize = 8;

@@ -1,18 +1,17 @@
 use crate::{
-    errors::{DbResult, DbErr, UserErr, UserResult, StoreErr, TableDefErr},
+    errors::{DbResult, UserErr, UserResult, StoreErr, TableDefErr},
     store::{
         bptree::BpTree,
         pager::{DataPage, Pager, page::PageId},
         relation::{
+            Row,
             schema::{ColumnDef, Column, Schema, Type},
-            table::Table,
+            table::{Table},
         },
     },
 };
 
-use std::{
-    collections::{HashMap, HashSet},
-};
+use std::{collections::HashMap, iter};
 
 // Hardcoded class schema
 #[rustfmt::skip]
@@ -138,12 +137,13 @@ impl Catalog {
         self.tables.get(&tid).ok_or(UserErr::NoTable)
     }
 
+    /// Creates a new table, including B+ tree, Schema, and table ID, which is the return value
     pub fn create_table(&mut self, name: &str, defs: Vec<ColumnDef>, pager: &mut Pager) -> DbResult<usize> {
         let tid = self.next_tid;
         let schema = Schema::new(defs, tid);
         schema.validate()?;
 
-        let mut new_table = Table::new(tid, name, schema, pager)?;
+        let new_table = Table::new(tid, name, schema, pager)?;
         
         if self.names.contains_key(name) {
             return Err(UserErr::TableDefErr(TableDefErr::TableExists(name.into())))?;
@@ -153,14 +153,7 @@ impl Catalog {
         class.insert((&new_table).into(), pager)?;
 
         let attr = self.tables.get_mut(&ATTR_TID).ok_or(StoreErr::NoAttr)?;
-
-        new_table.schema.0.iter().enumerate()
-            .try_for_each(|(i, col)| {
-                col.tid = tid;
-                col.attnum = i;
-                attr.insert((col).into(), pager)?;
-                Ok::<(), DbErr>(())
-            })?;
+        new_table.schema.0.iter().try_for_each(|col| attr.insert(col.into(), pager))?;
 
         self.tables.insert(tid, new_table);
         self.names.insert(name.into(), tid);
@@ -169,18 +162,39 @@ impl Catalog {
         Ok(tid)
     }
 
-    pub fn drap_table(&mut self, tid: usize, pager: &mut Pager) -> DbResult<()> {
-        if let Some(table) = self.tables.get_mut(&tid) {
-            let mut tree = BpTree::open(table.tree_root);
-            
+    pub fn drop_table(&mut self, tid: usize, pager: &mut Pager) -> DbResult<()> {
+        if tid == CLASS_TID || tid == ATTR_TID { return Err(UserErr::CatalogTableDrop)? }
 
-            let mut pages: HashSet<PageId> = HashSet::new();
+        let table = self.tables.remove(&tid).ok_or(UserErr::NoTable)?;
+        self.names.remove(&table.name);
 
-            self.names.remove(&table.name);
-            self.tables.remove(&tid);
+        let class = self.tables.get_mut(&CLASS_TID).ok_or(StoreErr::NoClass)?;
+        let key = class.schema.gen_key(&Row::from(&table))?;
+        class.remove(&key, pager)?;
 
-            Ok(())
-        } else { Err(UserErr::NoTable)? }
+        let attr = self.tables.get_mut(&ATTR_TID).ok_or(StoreErr::NoAttr)?;
+        table.schema.0.iter().try_for_each(|col| {
+            let key = attr.schema.gen_key(&Row::from(col))?;
+            attr.remove(&key, pager)
+        })?;
+
+        let tree = BpTree::open(table.tree_root);
+        let mut pages: Vec<PageId> = tree.scan_rids(pager)?.iter()
+            .map(|rid| rid.page)
+            .chain(iter::once(table.active_data))
+            .collect();
+        pages.sort_unstable();
+        pages.dedup();
+
+        for page in pages {
+            let mut data = pager.read::<DataPage>(page)?;
+            if data.overflow().is_some() { data.delete_overflow(pager)?; }
+            pager.free(page)?;
+        }
+
+        tree.free_all(pager)?;
+
+        Ok(())
     }
 }
 
@@ -282,18 +296,37 @@ mod tests {
     fn create_and_close() -> DbResult<()> {
         let (mut pager, mut i_catalog, file) = init_catalog();
 
-        let schema = Schema::from_static(&[
-            ("key val", Type::Text, true),
-            ("a bool", Type::Bool, false),
-            ("a num", Type::Int, false),
-        ], i_catalog.next_tid);
+        let cols = vec![
+            ColumnDef { name: "key val".into(), ty: Type::Text, is_key: true, nullable: false },
+            ColumnDef { name: "a bool".into(), ty: Type::Bool, is_key: false, nullable: false },
+            ColumnDef { name: "a num".into(), ty: Type::Int, is_key: false, nullable: false },
+        ];
 
-        i_catalog.create_table("test", schema, &mut pager)?;
+        i_catalog.create_table("test", cols, &mut pager)?;
 
         pager.close()?;
         let (_, e_catalog) = open_catalog(file);
         
         assert_eq!(i_catalog, e_catalog);
+
+        Ok(())
+    }
+
+    #[test]
+    fn drop_table() -> DbResult<()> {
+        let (mut pager, mut catalog, _) = init_catalog();
+
+        let cols = vec![
+            ColumnDef { name: "key val".into(), ty: Type::Text, is_key: true, nullable: false },
+            ColumnDef { name: "a bool".into(), ty: Type::Bool, is_key: false, nullable: false },
+            ColumnDef { name: "a num".into(), ty: Type::Int, is_key: false, nullable: false },
+        ];
+        let tid = catalog.create_table("test", cols, &mut pager)?;
+
+        catalog.drop_table(tid, &mut pager)?;
+
+        assert!(catalog.lookup_by_name("test").is_err());
+        assert!(catalog.tables.len() == 2);
 
         Ok(())
     }

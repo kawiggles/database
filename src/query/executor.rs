@@ -9,7 +9,7 @@ use crate::{
     },
     store::{
         Store,
-        relation::{Row, schema::{Type, Column, Schema}},
+        relation::{Row, schema::Type},
         value::Value,
     },
 };
@@ -30,13 +30,16 @@ trait Executor {
     fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>>;
 }
 
-pub fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult> {
+fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult> {
     match statement {
         BoundStatement::Create(c) => {
             store.catalog.create_table(&c.name, c.columns, &mut store.pager)?;
             Ok(QueryResult::Command { tag: "CREATE TABLE", count: None })
         },
-        BoundStatement::Drop(d) => todo!(),
+        BoundStatement::Drop(d) => {
+            store.catalog.drop_table(d.0, &mut store.pager)?;
+            Ok(QueryResult::Command { tag: "DROP TABLE", count: None })
+        },
         BoundStatement::Select(s) => todo!(),
         BoundStatement::Insert(i) => todo!(),
         BoundStatement::Update(u) => todo!(),
@@ -44,7 +47,7 @@ pub fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryRe
     }
 }
 
-pub struct SeqScan{
+struct SeqScan{
     table: usize,
     rows: Option<IntoIter<Row>>
 }
@@ -96,14 +99,14 @@ impl Executor for Filter {
     }
 }
 
-pub struct Project {
+struct Project {
     input: Box<dyn Executor>,
     exprs: Vec<BoundExpr>,
     names: Vec<String>,
 }
 
 impl Project {
-    pub fn new(operator: Box<dyn Executor>, columns: Vec<String>, exprs: Vec<BoundExpr>) -> Self {
+    fn new(operator: Box<dyn Executor>, columns: Vec<String>, exprs: Vec<BoundExpr>) -> Self {
         Self { input: operator, exprs, names: columns }
     }
 }
