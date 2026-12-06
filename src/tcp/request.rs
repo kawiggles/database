@@ -53,12 +53,10 @@ where T: AsyncReadExt + Unpin {
 
     let len = read_i32(stream).await?;
     let contents = read_contents(stream, len).await?;
-    // TODO: SQL generation goes here, takes contents (String) as output
     info!("   - Message contents are {}", contents.to_string());
 
     match message_type {
-        // TODO: replace with updated querying system
-        'Q' => Ok(Request::Query(Query::parse(contents.as_bytes())?)),
+        'Q' => Ok(Request::Query(Query(contents))),
         'X' => Ok(Request::Termination),
         _ => {
             warn!("   - Type not recognized {}", message_type);

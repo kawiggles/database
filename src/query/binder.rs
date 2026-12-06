@@ -36,9 +36,9 @@ pub(super) struct BoundDrop(pub(super) usize);
 
 #[derive(Debug, PartialEq)]
 pub(super) struct BoundSelect {
-    table: usize,
-    projections: Vec<BoundProjection>,
-    filter: Option<BoundExpr>
+    pub(super) table: usize,
+    pub(super) projections: Vec<BoundProjection>,
+    pub(super) filter: Option<BoundExpr>
 }
 
 #[derive(Debug, PartialEq)]
@@ -71,7 +71,7 @@ pub(super) enum BoundExpr {
 
 impl BoundExpr {
     /// Determines and returns the type of a bound expression
-    fn ty(&self) -> Option<Type> {
+    pub(super) fn ty(&self) -> Option<Type> {
         match self {
             Self::Column { ty, .. } => Some(*ty),
             Self::Literal(v) => v.as_ref().map(Value::ty),
@@ -227,8 +227,8 @@ impl Binder<'_> {
 
 #[derive(Debug, PartialEq)]
 pub(super) struct BoundProjection {
-    expr: BoundExpr,
-    name: String, // alias or column name
+    pub(super) expr: BoundExpr,
+    pub(super) name: String, // alias or column name
 }
 
 impl BoundStatement {

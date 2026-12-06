@@ -1,5 +1,8 @@
-use std::vec::IntoIter;
-use std::cmp::Ordering;
+use std::{
+    vec::IntoIter,
+    cmp::Ordering,
+    iter,
+};
 
 use crate::{
     errors::{DbResult, UserErr},
@@ -9,28 +12,19 @@ use crate::{
     },
     store::{
         Store,
-        relation::{Row, schema::Type, table::Table},
+        relation::{Row, schema::Type}, 
         value::Value,
     },
 };
 
-pub enum QueryResult {
-    Rows {
-        names: Vec<String>,
-        types: Vec<Type>,
-        rows: Vec<Row>,
-    },
-    Command {
-        tag: &'static str,
-        count: Option<usize>,
-    },
-}
+use super::QueryResult;
+
 
 trait Executor {
     fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>>;
 }
 
-fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult> {
+pub fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult> {
     match statement {
         BoundStatement::Create(c) => {
             store.catalog.create_table(&c.name, c.columns, &mut store.pager)?;
@@ -40,7 +34,23 @@ fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult
             store.catalog.drop_table(d.0, &mut store.pager)?;
             Ok(QueryResult::Command { tag: "DROP TABLE", count: None })
         },
-        BoundStatement::Select(s) => todo!(),
+        BoundStatement::Select(s) => {
+            let scan = Box::new(SeqScan::new(s.table)?);
+            let operator: Box<dyn Executor> = if let Some(expr) = s.filter {
+                Box::new(Filter::new(scan, expr))
+            } else { scan };
+
+            let (names, exprs): (Vec<String>, Vec<BoundExpr>) = s.projections.into_iter()
+                .map(|p| (p.name, p.expr))
+                .unzip();
+            let types = exprs.iter().map(|e| e.ty().unwrap_or(Type::Text)).collect();
+
+            let mut project = Project::new(operator, exprs);
+            let rows = iter::from_fn(|| project.next(store).transpose())
+                .collect::<DbResult<Vec<_>>>()?;
+
+            Ok(QueryResult::Rows { names, types, rows })
+        },
         BoundStatement::Insert(i) => todo!(),
         BoundStatement::Update(u) => todo!(),
         BoundStatement::Delete(d) => todo!(),
@@ -103,12 +113,11 @@ impl Executor for Filter {
 struct Project {
     input: Box<dyn Executor>,
     exprs: Vec<BoundExpr>,
-    names: Vec<String>,
 }
 
 impl Project {
-    fn new(operator: Box<dyn Executor>, columns: Vec<String>, exprs: Vec<BoundExpr>) -> Self {
-        Self { input: operator, exprs, names: columns }
+    fn new(operator: Box<dyn Executor>, exprs: Vec<BoundExpr>) -> Self {
+        Self { input: operator, exprs}
     }
 }
 
