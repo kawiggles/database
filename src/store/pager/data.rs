@@ -58,9 +58,29 @@ impl DataPage {
         self.overflow
     }
 
+    /// Checks if new data can replace old data without allocating new space
+    /// Only works if the page does not have overflow
+    pub fn can_replace(&self, len: usize, slot: u16) -> StoreResult<bool> {
+        let old = self.data.get(slot as usize)
+            .and_then(Option::as_ref)
+            .ok_or(StoreErr::DatapageNoSlotData { page: self.header.id, slot })?;
+        Ok(self.free_space().map_or(false, |free| free as usize + old.len() >= len))
+    }
+
+    /// replaces the data at the slot with the input bytes
+    /// call can_replace() to check if replace is possible
+    pub fn replace(&mut self, bytes: &[u8], slot: u16) -> StoreResult<Rid> {
+        let old = self.data.get_mut(slot as usize)
+            .filter(|s| s.is_some())
+            .ok_or(StoreErr::DatapageNoSlotData { page: self.header.id, slot })?;
+        *old = Some(bytes.to_vec());
+        self.refresh_header();
+
+        Ok(Rid { page: self.header.id, slot })
+    }
+
     pub fn insert(&mut self, bytes: &[u8]) -> StoreResult<Rid> {
         self.data.push(Some(bytes.to_vec()));
-
         self.refresh_header();
         Ok(Rid { page: self.header.id, slot: self.data.len() as u16 - 1 })
     }

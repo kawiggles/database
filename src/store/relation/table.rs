@@ -1,5 +1,5 @@
 use crate::{
-    errors::{DbResult},
+    errors::{DbResult, UserErr},
     store::{
         bptree::BpTree,
         pager::{Page, DataPage, PageId, Pager,
@@ -30,7 +30,6 @@ impl Table {
         let active_data = pager.alloc();
         let data = DataPage::new(active_data);
         pager.write(data)?;
-        pager.flush()?;
 
         Ok(Self { tid, name: name.into(), tree_root: tree.root, active_data, schema })
     }
@@ -47,14 +46,45 @@ impl Table {
     }
 
     /// Inserts a Row into a datapage, and then inserts the associated Rid into the Table b+ tree
-    /// Caller must check if active_data is different and update the catalog accordingly
-    // this may need to return replaced bytes/rows
-    // TODO: change this to upsert and add a new insert method which fails on duplicates.
+    /// Errors if row's key already exists (use replace() instead)
+    /// Use insert_row() in catalog.rs if a catalog is present (it should be)
     pub fn insert(&mut self, row: &Row, pager: &mut Pager) -> DbResult<()> {
+        let mut tree = BpTree::open(self.tree_root);
+        let key = self.schema.gen_key(&row)?;
+        if tree.contains(&key, pager)? { return Err(UserErr::DuplicateKey)? }
+
+        let bytes = self.schema.encode(&row)?;
+
+        let rid = self.write_bytes(&bytes, pager)?;
+
+        let old = tree.insert(&key, rid, pager)?;
+        debug_assert!(old.is_none());
+
+        Ok(())
+    }
+
+    /// Replaces a Row into a datapage, and then update the associated Rid if it was changed
+    /// Errors if row's key isn't found
+    /// Use replace_row() in catalog.rs if a catalog is present (it should be)
+    pub fn replace(&mut self, row: &Row, pager: &mut Pager) -> DbResult<()> {
         let key = self.schema.gen_key(&row)?;
         let bytes = self.schema.encode(&row)?;
 
+        let tree = BpTree::open(self.tree_root);
+        let old = tree.get(&key, pager)?;
+        
+        let mut page = pager.read::<DataPage>(old.page)?;
+        if page.overflow().is_none() && page.can_replace(bytes.len(), old.slot)? {
+            page.replace(&bytes, old.slot)?;
+            return pager.write(page).map_err(Into::into);
+        }
 
+        let rid = self.write_bytes(&bytes, pager)?;
+        BpTree::open(self.tree_root).insert(&key, rid, pager)?;
+        self.free_rid(&old, pager)
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8], pager: &mut Pager) -> DbResult<Rid> {
         let rid = if bytes.len() > MAX_FREE_SPACE {
             let mut stub = DataPage::new(pager.alloc());
 
@@ -79,38 +109,29 @@ impl Table {
                 rid
             }
         };
-        pager.flush()?;
 
+        Ok(rid)
+    }
+
+    /// Clears a row from the table's BpTree and tombstones the slot in its associated datapage
+    /// Use remove_row() in catalog.rs if a catalog is present (it should be)
+    pub fn remove(&mut self, key: &str, pager: &mut Pager) -> DbResult<()> {
         let mut tree = BpTree::open(self.tree_root);
-        if let Some(old) = tree.insert(&key, rid, pager)? {
-            let mut old_data = pager.read::<DataPage>(old.page)?;
-            if old_data.overflow().is_some() { // if it does, get them from the delete calls
-                old_data.delete_overflow(pager)?;
-                pager.free(old.page)?;
-            } else {
-                old_data.delete(old.slot)?;
-                pager.write(old_data)?;
-            }
-            pager.flush()?;
-        }
+        let rid = tree.remove(key, pager)?;
+        self.free_rid(&rid, pager)?;
 
         Ok(())
     }
 
-    /// Clears a row (identified by key) from the table's BpTree and tombstones the slot in its 
-    /// associated datapage
-    pub fn remove(&mut self, key: &str, pager: &mut Pager) -> DbResult<()> {
-        let mut tree = BpTree::open(self.tree_root);
-        let rid = tree.remove(key, pager)?;
-        let mut data = pager.read::<DataPage>(rid.page)?;
-        if data.overflow().is_some() { // if it does, get them from the delete calls
-            data.delete_overflow(pager)?;
+    fn free_rid(&mut self, rid: &Rid, pager: &mut Pager) -> DbResult<()> {
+        let mut old_data = pager.read::<DataPage>(rid.page)?;
+        if old_data.overflow().is_some() { // if it does, get them from the delete calls
+            old_data.delete_overflow(pager)?;
             pager.free(rid.page)?;
         } else {
-            data.delete(rid.slot)?;
-            pager.write(data)?;
+            old_data.delete(rid.slot)?;
+            pager.write(old_data)?;
         }
-        pager.flush()?;
 
         Ok(())
     }
@@ -150,7 +171,7 @@ mod tests {
     use crate::store::Catalog;
     use tempfile::NamedTempFile;
 
-    fn setup() -> (Catalog, Pager) {
+    fn _setup() -> (Catalog, Pager) {
         let file = NamedTempFile::new().unwrap();
         let mut pager = Pager::new(file.path().to_str().unwrap()).unwrap();
         let catalog = Catalog::init(&mut pager).unwrap();

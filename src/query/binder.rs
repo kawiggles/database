@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-pub(super) enum BoundStatement {
+pub enum BoundStatement {
     Create(BoundCreate),
     Drop(BoundDrop),
     Select(BoundSelect),
@@ -26,42 +26,42 @@ pub(super) enum BoundStatement {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct BoundCreate {
-    pub(super) name: String,
-    pub(super) columns: Vec<ColumnDef>,
+pub struct BoundCreate {
+    pub name: String,
+    pub columns: Vec<ColumnDef>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct BoundDrop(pub(super) usize);
+pub struct BoundDrop(pub(super) usize);
 
 #[derive(Debug, PartialEq)]
-pub(super) struct BoundSelect {
-    pub(super) table: usize,
-    pub(super) projections: Vec<BoundProjection>,
-    pub(super) filter: Option<BoundExpr>
+pub struct BoundSelect {
+    pub table: usize,
+    pub projections: Vec<BoundProjection>,
+    pub filter: Option<BoundExpr>
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct BoundInsert {
+pub struct BoundInsert {
     table: usize,
     values: Vec<Vec<BoundExpr>>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct BoundUpdate {
+pub struct BoundUpdate {
     table: usize,
     assignments: Vec<(usize, BoundExpr)>, // (column index, value)
     filter: Option<BoundExpr>
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct BoundDelete {
+pub struct BoundDelete {
     table: usize,
     filter: Option<BoundExpr>
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) enum BoundExpr {
+pub enum BoundExpr {
     Column { table: usize, index: usize, ty: Type },
     Literal(Option<Value>),
     Unary { op: UOp, expr: Box<BoundExpr> },
@@ -71,7 +71,7 @@ pub(super) enum BoundExpr {
 
 impl BoundExpr {
     /// Determines and returns the type of a bound expression
-    pub(super) fn ty(&self) -> Option<Type> {
+    pub fn ty(&self) -> Option<Type> {
         match self {
             Self::Column { ty, .. } => Some(*ty),
             Self::Literal(v) => v.as_ref().map(Value::ty),
@@ -114,7 +114,7 @@ impl BoundExpr {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Binder<'a> {
+pub struct Binder<'a> {
     table: &'a Table,
     name: &'a str,
 }
@@ -226,9 +226,9 @@ impl Binder<'_> {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct BoundProjection {
-    pub(super) expr: BoundExpr,
-    pub(super) name: String, // alias or column name
+pub struct BoundProjection {
+    pub expr: BoundExpr,
+    pub name: String, // alias or column name
 }
 
 impl BoundStatement {
@@ -251,7 +251,7 @@ fn bind_create(statement: Create, catalog: &Catalog) -> DbResult<BoundCreate> {
 
     let mut columns = Vec::new();
     let mut col_names: HashSet<&str> = HashSet::new();
-    for (i, def) in statement.columns.iter().enumerate() {
+    for def in statement.columns.iter() {
         if !col_names.insert(&def.name) {
             return Err(UserErr::DuplicateCol(def.name.clone()))?;
         } else {
@@ -431,10 +431,7 @@ mod tests {
     use super::*;
     use crate::{
         query::ast::{Definition, TableRef},
-        store::{
-            pager::Pager,
-            relation::schema::Schema,
-        },
+        store::pager::Pager,
     };
     use tempfile::NamedTempFile;
 

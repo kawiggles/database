@@ -62,6 +62,9 @@ impl Catalog {
         let mut class = Table::new(CLASS_TID, "class_catalog", schemas[0].clone(), pager)?;
         let mut attr = Table::new(ATTR_TID, "attr_catalog", schemas[1].clone(), pager)?;
 
+        // WARNING: if the size of the class tables ever outgrows a datapage, this will error
+        // because it will not set a new active_data. The solution is to init Self before these
+        // insertions and to use self.insert_row() instead
         class.insert(&Row::from(&class), pager)?;
         class.insert(&Row::from(&attr), pager)?;
 
@@ -79,6 +82,8 @@ impl Catalog {
         tables.insert(ATTR_TID, attr);
         names.insert("class_catalog".into(), CLASS_TID);
         names.insert("attr_catalog".into(), ATTR_TID);
+
+        pager.flush()?;
 
         Ok(Self { tables, names, next_tid: FIRST_TID }) 
     }
@@ -143,21 +148,19 @@ impl Catalog {
 
     /// Creates a new table, including B+ tree, Schema, and table ID, which is the return value
     pub fn create_table(&mut self, name: &str, defs: Vec<ColumnDef>, pager: &mut Pager) -> DbResult<usize> {
+        if self.names.contains_key(name) {
+            return Err(UserErr::TableDefErr(TableDefErr::TableExists(name.into())))?;
+        }
+
         let tid = self.next_tid;
         let schema = Schema::new(defs, tid);
         schema.validate()?;
 
         let new_table = Table::new(tid, name, schema, pager)?;
-        
-        if self.names.contains_key(name) {
-            return Err(UserErr::TableDefErr(TableDefErr::TableExists(name.into())))?;
-        }
 
-        let class = self.tables.get_mut(&CLASS_TID).ok_or(StoreErr::NoClass)?;
-        class.insert(&Row::from(&new_table), pager)?;
-
-        let attr = self.tables.get_mut(&ATTR_TID).ok_or(StoreErr::NoAttr)?;
-        new_table.schema.0.iter().try_for_each(|col| attr.insert(&Row::from(col), pager))?;
+        self.insert_row(CLASS_TID, &Row::from(&new_table), pager)?;
+        new_table.schema.0.iter()
+            .try_for_each(|col| self.insert_row(ATTR_TID, &Row::from(col), pager))?;
 
         self.tables.insert(tid, new_table);
         self.names.insert(name.into(), tid);
@@ -199,6 +202,35 @@ impl Catalog {
         tree.free_all(pager)?;
 
         Ok(())
+    }
+
+    /// helper function to update table's active data if a new active_data is allocated
+    fn with_table<F>(&mut self, tid: usize, pager: &mut Pager, op: F) -> DbResult<()> 
+    where F: FnOnce(&mut Table, &mut Pager) -> DbResult<()> {
+        let table = self.lookup_by_tid_mut(tid)?;
+        let before = table.active_data;
+        op(table, pager)?;
+        if table.active_data == before { return Ok(()) }
+
+        let class_row = Row::from(&*table); // have to de and reref in order to borrow mut next line
+        // in case the class active_data page also needs to be changed, recursively call it on class
+        self.with_table(CLASS_TID, pager, |class, pager| class.replace(&class_row, pager))
+    }
+
+    /// inserts a row into a table (fails on duplicate)
+    pub fn insert_row(&mut self, tid: usize, row: &Row, pager: &mut Pager) -> DbResult<()> {
+        self.with_table(tid, pager, |t, p| t.insert(row, p))
+    }
+
+    /// replaces a row (fails if not found)
+    pub fn replace_row(&mut self, tid: usize, row: &Row, pager: &mut Pager) -> DbResult<()> {
+        self.with_table(tid, pager, |t, p| t.replace(row, p))
+    }
+
+    /// removes a row from a table 
+    //  technically doesn't need with_table() but unifies interface so...
+    pub fn remove_row(&mut self, tid: usize, key: &str, pager: &mut Pager) -> DbResult<()> {
+        self.with_table(tid, pager, |t, p| t.remove(key, p))
     }
 }
 

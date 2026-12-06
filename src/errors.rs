@@ -203,6 +203,8 @@ pub enum UserErr {
     Math,
     #[error("Dropping catalog tables is not allowed")]
     CatalogTableDrop,
+    #[error("A duplicate key already exists in the database")]
+    DuplicateKey,
 }
 
 pub type UserResult<T> = std::result::Result<T, UserErr>;

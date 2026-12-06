@@ -15,45 +15,45 @@ pub enum Statement {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Create {
-    pub(super) name: String,
-    pub(super) columns: Vec<Definition>,
+pub struct Create {
+    pub name: String,
+    pub columns: Vec<Definition>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Drop {
-    pub(super) table: TableRef,
+pub struct Drop {
+    pub table: TableRef,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Select {
-    pub(super) projections: Vec<Projection>,
-    pub(super) table: TableRef,
-    pub(super) filter: Option<Expr>,
+pub struct Select {
+    pub projections: Vec<Projection>,
+    pub table: TableRef,
+    pub filter: Option<Expr>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Insert {
-    pub(super) table: TableRef,
-    pub(super) columns: Vec<String>,
-    pub(super) values: Vec<Vec<Expr>>,
+pub struct Insert {
+    pub table: TableRef,
+    pub columns: Vec<String>,
+    pub values: Vec<Vec<Expr>>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Update {
-    pub(super) table: TableRef,
-    pub(super) assignments: Vec<Assignment>,
-    pub(super) filter: Option<Expr>,
+pub struct Update {
+    pub table: TableRef,
+    pub assignments: Vec<Assignment>,
+    pub filter: Option<Expr>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Delete {
-    pub(super) table: TableRef,
-    pub(super) filter: Option<Expr>,
+pub struct Delete {
+    pub table: TableRef,
+    pub filter: Option<Expr>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) enum Expr {
+pub enum Expr {
     Literal(Literal),
     ColumnRef { qualifier: Option<String>, column: String },
     Binary { left: Box<Expr>, operator: BOp, right: Box<Expr> },
@@ -62,7 +62,7 @@ pub(super) enum Expr {
 }
 
 impl Expr {
-    pub(super) fn default_name(&self) -> String {
+    pub fn default_name(&self) -> String {
         match self {
             Expr::ColumnRef { column, .. } => column.clone(),
             _ => "?column?".into()
@@ -71,7 +71,7 @@ impl Expr {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) enum Literal {
+pub enum Literal {
     Str(String),
     Int(isize),
     Float(f64),
@@ -80,16 +80,16 @@ pub(super) enum Literal {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) enum Projection {
+pub enum Projection {
     Wildcard,
     QualifiedWildcard(String),
     Expr { expr: Expr, alias: Option<String> },
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct TableRef {
-    pub(super) name: String,
-    pub(super) alias: Option<String>,
+pub struct TableRef {
+    pub name: String,
+    pub alias: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -99,26 +99,26 @@ pub enum Op {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) enum BOp { Eq, NotEq, Lt, Gt, LtEq, GtEq, And, Or, Add, Sub, Mul, Div }
+pub enum BOp { Eq, NotEq, Lt, Gt, LtEq, GtEq, And, Or, Add, Sub, Mul, Div }
 
 #[derive(Debug, PartialEq)]
-pub(super) enum UOp { Not, Neg, Pos }
+pub enum UOp { Not, Neg, Pos }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Prec { Lowest, Or, And, Not, Is, Cmp, Add, Mul, Neg }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Assignment {
-    pub(super) column: String,
-    pub(super) val: Box<Expr>,
+pub struct Assignment {
+    pub column: String,
+    pub val: Box<Expr>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Definition {
-    pub(super) name: String,
-    pub(super) ty: Type,
-    pub(super) primary: bool,
-    pub(super) not_null: bool,
+pub struct Definition {
+    pub name: String,
+    pub ty: Type,
+    pub primary: bool,
+    pub not_null: bool,
 }
 
 struct Parser<'a> {

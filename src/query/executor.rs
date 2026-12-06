@@ -25,7 +25,7 @@ trait Executor {
 }
 
 pub fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult> {
-    match statement {
+    let result = match statement {
         BoundStatement::Create(c) => {
             store.catalog.create_table(&c.name, c.columns, &mut store.pager)?;
             Ok(QueryResult::Command { tag: "CREATE TABLE", count: None })
@@ -54,7 +54,10 @@ pub fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryRe
         BoundStatement::Insert(i) => todo!(),
         BoundStatement::Update(u) => todo!(),
         BoundStatement::Delete(d) => todo!(),
-    }
+    };
+
+    store.pager.flush()?;
+    result
 }
 
 struct SeqScan{
