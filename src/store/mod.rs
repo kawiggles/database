@@ -42,17 +42,10 @@ impl Store {
         }
     }
 
-    // don't even know if this sort of function will still be used.
-    pub fn get(&self, key: &str) -> DbResult<Value> {
-        todo!()
-    }
-
-    pub fn put(&mut self, key: &str, val: Value) -> DbResult<Value> {
-        todo!()
-    }
-
-    pub fn del(&mut self, key: &str) -> DbResult<Value> {
-        todo!()
+    pub fn rollback(&mut self) -> DbResult<()> {
+        self.pager.discard()?;
+        self.catalog = Catalog::open(&mut self.pager)?;
+        Ok(())
     }
 
     pub fn exit(&mut self) -> DbResult<()> {

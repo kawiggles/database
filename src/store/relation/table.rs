@@ -130,7 +130,11 @@ impl Table {
             pager.free(rid.page)?;
         } else {
             old_data.delete(rid.slot)?;
-            pager.write(old_data)?;
+            if old_data.is_empty() && rid.page != self.active_data {
+                pager.free(rid.page)?;
+            } else {
+                pager.write(old_data)?;
+            }
         }
 
         Ok(())

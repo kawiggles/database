@@ -79,11 +79,13 @@ impl Pager {
             free_list_head: None,
         };
 
+        let true_path = if path.is_empty() { DEFAULT_FILE } else { path };
+
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
-            .open(if path.is_empty() { DEFAULT_FILE } else { path })?;
+            .open(true_path)?;
         new_head.write(&mut file)?;
 
         Ok(Pager {
@@ -96,27 +98,14 @@ impl Pager {
 
     /// Opens and existing Pager, using file at 'path' or DEFAULT_FILE if empty.
     pub fn open(path: &str) -> StoreResult<Self> {
-        warn!("Opening pager at path {}", path);
+        let true_path = if path.is_empty() { DEFAULT_FILE } else { path };
+
+        warn!("Opening pager at path {}", true_path);
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
-            .open(if path.is_empty() { DEFAULT_FILE } else { path })?;
-        let header = DbHeader::read(&mut file)?;
-
-        if header.magic != MAGIC {
-            return Err(StoreErr::BadFile);
-        }
-
-        let mut free_list: Vec<PageId> = Vec::new();
-        let mut current = header.free_list_head;
-        while let Some(id) = current {
-            free_list.push(id);
-            let bytes = scan_page(id, &mut file)?;
-            let header = PageHeader::deserialize(&mut &bytes[..])?;
-            let mut cursor = PageCursor::new(&bytes[..]);
-            let free = FreePage::deserialize(header, &mut cursor)?;
-            current = free.next;
-        }
+            .open(true_path)?;
+        let (header, free_list) = read_metadata(&mut file)?;
 
         Ok(Pager {
             file,
@@ -184,19 +173,35 @@ impl Pager {
 
     /// Clear out the dirty cache and write it to disk.
     pub fn flush(&mut self) -> StoreResult<()> {
-        // TODO: also write DbHeader metadata here, crash safety
-        let cache = std::mem::take(&mut self.dirty_cache);
-
-        for (id, page) in cache {
+        for (id, page) in &self.dirty_cache {
             self.file.seek(SeekFrom::Start((id.get() * PAGE_SIZE) as u64))?;
             self.file.write_all(&page)?;
         }
+
+        let new_header = DbHeader {
+            magic: MAGIC,
+            version: VERSION,
+            page_size: PAGE_SIZE,
+            num_pages: self.num_pages,
+            free_list_head: self.free_list.first().copied(),
+        };
+        new_header.write(&mut self.file)?;
+
+        self.file.sync_all()?;
+        self.dirty_cache.clear();
+
         Ok(())
     }
 
-    /// Rolls back database to a state before edits were made
-    pub fn rollback(&mut self) -> StoreResult<()> {
-        todo!()
+    /// clears dirty cache and rereads database header and free list
+    pub fn discard(&mut self) -> StoreResult<()> {
+        self.dirty_cache.clear();
+        
+        let (header, free_list) = read_metadata(&mut self.file)?;
+        self.free_list = free_list;
+        self.num_pages = header.num_pages;
+
+        Ok(())
     }
 
     /// Pulls a PageId from the free_list, or generates a new PageId.
@@ -239,15 +244,6 @@ impl Pager {
     pub fn close(&mut self) -> StoreResult<()> {
         warn!("Closing Pager");
         self.flush()?;
-        let new_dbheader = DbHeader {
-            magic: MAGIC,
-            version: VERSION,
-            page_size: PAGE_SIZE,
-            num_pages: self.num_pages,
-            free_list_head: self.free_list.first().copied(),
-        };
-
-        new_dbheader.write(&mut self.file)?;
         Ok(())
     }
 }
@@ -263,6 +259,8 @@ pub struct DbHeader {
 impl DbHeader {
     /// Read the database header from a file.
     pub fn read(file: &mut File) -> StoreResult<Self> {
+        file.seek(SeekFrom::Start(0))?;
+
         let mut magic = [0u8; 8];
         file.read_exact(&mut magic)?;
 
@@ -295,6 +293,27 @@ impl DbHeader {
         Ok(())
     }
 }
+
+/// Reads a database file's DbHeader and free page list
+fn read_metadata(file: &mut File) -> StoreResult<(DbHeader, Vec<PageId>)> {
+    let header = DbHeader::read(file)?;
+
+    if header.magic != MAGIC { return Err(StoreErr::BadFile); }
+
+    let mut free_list: Vec<PageId> = Vec::new();
+    let mut current = header.free_list_head;
+    while let Some(id) = current {
+        free_list.push(id);
+        let bytes = scan_page(id, file)?;
+        let header = PageHeader::deserialize(&mut &bytes[..])?;
+        let mut cursor = PageCursor::new(&bytes[..]);
+        let free = FreePage::deserialize(header, &mut cursor)?;
+        current = free.next;
+    }
+
+    Ok((header, free_list))
+}
+
 
 /// Reads a single usize/u64 little-endian.
 pub fn read_usize<R: Read>(bytes: &mut R) -> StoreResult<usize> {

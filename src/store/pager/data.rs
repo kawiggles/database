@@ -30,6 +30,10 @@ impl DataPage {
         Self { header, data: Vec::new(), overflow: None }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
     pub fn get(&self, slot: u16, pager: &mut Pager) -> StoreResult<Vec<u8>> {
         let mut data: Vec<u8> = Vec::new();
         data.extend_from_slice(self.data

@@ -5,9 +5,12 @@ use std::{
 };
 
 use crate::{
-    errors::{DbResult, UserErr}, query::{
-        ast::{BOp, Statement, UOp}, binder::{BoundExpr, BoundStatement},
-    }, store::{
+    errors::{DbResult, UserErr},
+    query::{
+        ast::{BOp, UOp},
+        binder::{BoundExpr, BoundStatement},
+    },
+    store::{
         Store,
         relation::{Row, schema::Type}, 
         value::Value,
@@ -24,7 +27,7 @@ pub fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryRe
     let result = run(statement, store);
     match result {
         Ok(_) => store.pager.flush()?,
-        Err(_) => store.pager.rollback()?,
+        Err(_) => store.rollback()?, // TODO: log the error that's returned
     }
     result
 }
