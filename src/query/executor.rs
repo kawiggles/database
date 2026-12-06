@@ -5,12 +5,9 @@ use std::{
 };
 
 use crate::{
-    errors::{DbResult, UserErr},
-    query::{
-        ast::{BOp, UOp},
-        binder::{BoundExpr, BoundStatement},
-    },
-    store::{
+    errors::{DbResult, UserErr}, query::{
+        ast::{BOp, Statement, UOp}, binder::{BoundExpr, BoundStatement},
+    }, store::{
         Store,
         relation::{Row, schema::Type}, 
         value::Value,
@@ -19,13 +16,21 @@ use crate::{
 
 use super::QueryResult;
 
-
 trait Executor {
     fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>>;
 }
 
 pub fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult> {
-    let result = match statement {
+    let result = run(statement, store);
+    match result {
+        Ok(_) => store.pager.flush()?,
+        Err(_) => store.pager.rollback()?,
+    }
+    result
+}
+
+fn run(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult> {
+    match statement {
         BoundStatement::Create(c) => {
             store.catalog.create_table(&c.name, c.columns, &mut store.pager)?;
             Ok(QueryResult::Command { tag: "CREATE TABLE", count: None })
@@ -35,30 +40,47 @@ pub fn execute(statement: BoundStatement, store: &mut Store) -> DbResult<QueryRe
             Ok(QueryResult::Command { tag: "DROP TABLE", count: None })
         },
         BoundStatement::Select(s) => {
-            let scan = Box::new(SeqScan::new(s.table)?);
-            let operator: Box<dyn Executor> = if let Some(expr) = s.filter {
-                Box::new(Filter::new(scan, expr))
-            } else { scan };
-
+            let input = scan_with_filter(s.table, s.filter)?;
             let (names, exprs): (Vec<String>, Vec<BoundExpr>) = s.projections.into_iter()
                 .map(|p| (p.name, p.expr))
                 .unzip();
             let types = exprs.iter().map(|e| e.ty().unwrap_or(Type::Text)).collect();
 
-            let mut project = Project::new(operator, exprs);
+            let mut project = Project::new(input, exprs);
             let rows = iter::from_fn(|| project.next(store).transpose())
                 .collect::<DbResult<Vec<_>>>()?;
 
             Ok(QueryResult::Rows { names, types, rows })
         },
-        BoundStatement::Insert(i) => todo!(),
-        BoundStatement::Update(u) => todo!(),
-        BoundStatement::Delete(d) => todo!(),
-    };
+        BoundStatement::Insert(i) => {
+            let values = Box::new(Values::new(i.values));
+            let mut insert = Insert::new(values, i.table);
+            let count = iter::from_fn(|| insert.next(store).transpose())
+                .try_fold(0, |n, row| row.map(|_| n + 1))?;
 
-    store.pager.flush()?;
-    result
+            Ok(QueryResult::Command { tag: "INSERT", count: Some(count) })
+        },
+        BoundStatement::Update(u) => {
+            let input = scan_with_filter(u.table, u.filter)?;
+            let mut update = Update::new(input, u.table, u.assignments);
+            let count = iter::from_fn(|| update.next(store).transpose())
+                .try_fold(0, |n, row| row.map(|_| n + 1))?;
+
+            Ok(QueryResult::Command { tag: "UPDATE", count: Some(count) })
+        },
+        BoundStatement::Delete(d) => {
+            let input = scan_with_filter(d.table, d.filter)?;
+            let mut delete = Delete::new(input, d.table);
+            let count = iter::from_fn(|| delete.next(store).transpose())
+                .try_fold(0, |n, row| row.map(|_| n + 1))?;
+
+            Ok(QueryResult::Command { tag: "DELETE", count: Some(count) })
+        }
+    }
 }
+
+// TODO: the new functions are probably redundant, but may be of use in the future. If not, remove
+// them and just use Self{} above
 
 struct SeqScan{
     table: usize,
@@ -113,6 +135,13 @@ impl Executor for Filter {
     }
 }
 
+fn scan_with_filter(tid: usize, filter: Option<BoundExpr>) -> DbResult<Box<dyn Executor>> {
+    let scan = Box::new(SeqScan::new(tid)?);
+    if let Some(expr) = filter {
+        Ok(Box::new(Filter::new(scan, expr)))
+    } else { Ok(scan) }
+}
+
 struct Project {
     input: Box<dyn Executor>,
     exprs: Vec<BoundExpr>,
@@ -137,7 +166,7 @@ impl Executor for Project {
     }
 }
 
-pub struct Values(IntoIter<Vec<BoundExpr>>);
+struct Values(IntoIter<Vec<BoundExpr>>);
 
 impl Values {
     fn new(exprs: Vec<Vec<BoundExpr>>) -> Self {
@@ -146,7 +175,7 @@ impl Values {
 }
 
 impl Executor for Values {
-    fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
+    fn next(&mut self, _store: &mut Store) -> DbResult<Option<Row>> {
         let Some(exprs) = self.0.next() else { return Ok(None) };
         
         let vals = exprs.iter()
@@ -157,7 +186,7 @@ impl Executor for Values {
     }
 }
 
-pub struct Insert {
+struct Insert {
     input: Box<dyn Executor>,
     table: usize,
 }
@@ -172,12 +201,15 @@ impl Executor for Insert {
     fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
         let Some(row) = self.input.next(store)? else { return Ok(None) };
 
-        store.catalog.lookup_by_tid_mut(self.table)?.insert(&row, &mut store.pager)?;
+        let schema = &store.catalog.lookup_by_tid(self.table)?.schema;
+        schema.check_row(&row)?;
+        store.catalog.insert_row(self.table, &row, &mut store.pager)?;
+
         Ok(Some(row))
     }
 }
 
-pub struct Update {
+struct Update {
     input: Box<dyn Executor>,
     table: usize,
     assignments: Vec<(usize, BoundExpr)>
@@ -191,20 +223,51 @@ impl Update {
 
 impl Executor for Update {
     fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
-        let table = store.catalog.lookup_by_tid_mut(self.table)?;
+        let Some(old) = self.input.next(store)? else { return Ok(None) };
 
-        if let Some(old) = self.input.next(store)? {
-            let mut new = old.clone();
-            for (id, expr) in &self.assignments {
-                new.0[*id] = eval(expr, &old)?;
-            }
-            Ok(Some(new))
-        } else { Ok(None) }
+        let mut new = old.clone();
+        for (id, expr) in &self.assignments {
+            new.0[*id] = eval(expr, &old)?;
+        }
+
+        let schema = &store.catalog.lookup_by_tid(self.table)?.schema;
+        schema.check_row(&new)?;
+        let old_key = schema.gen_key(&old)?;
+        let new_key = schema.gen_key(&new)?;
+
+        if old_key == new_key {
+            store.catalog.replace_row(self.table, &new, &mut store.pager)?;
+        } else {
+            store.catalog.remove_row(self.table, &old_key, &mut store.pager)?;
+            store.catalog.insert_row(self.table, &new, &mut store.pager)?;
+        }
+
+        Ok(Some(new))
     }
 }
 
-pub struct Delete {
+struct Delete {
     input: Box<dyn Executor>,
+    table: usize,
+}
+
+impl Delete {
+    fn new(operator: Box<dyn Executor>, table: usize) -> Self {
+        Self { input: operator, table }
+    }
+}
+
+impl Executor for Delete {
+    fn next(&mut self, store: &mut Store) -> DbResult<Option<Row>> {
+        let Some(row) = self.input.next(store)? else { return Ok(None) };
+
+        let schema = &store.catalog.lookup_by_tid(self.table)?.schema;
+        let key = schema.gen_key(&row)?;
+
+        store.catalog.remove_row(self.table, &key, &mut store.pager)?;
+
+        Ok(Some(row))
+    }
 }
 
 fn eval(expr: &BoundExpr, row: &Row) -> DbResult<Option<Value>> {

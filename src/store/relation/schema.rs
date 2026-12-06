@@ -133,6 +133,16 @@ impl Schema {
         self.0.iter().enumerate().find(|(_, c)| !c.is_dead && c.name == name)
     }
 
+    /// checks that any updated rows do not include NULL value in NOT NULL columns
+    pub fn check_row(&self, row: &Row) -> StoreResult<()> {
+        for (col, val) in self.0.iter().zip(row.0.iter()) {
+            if val.is_none() && !col.nullable && !col.is_dead {
+                return Err(StoreErr::NullWrite(col.name.clone()));
+            }
+        }
+        Ok(())
+    }
+
     pub fn decode(&self, mut row_bytes: &[u8]) -> StoreResult<Row> {
         let mut vals: Vec<Option<Value>> = Vec::with_capacity(self.0.len());
 

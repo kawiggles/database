@@ -194,6 +194,11 @@ impl Pager {
         Ok(())
     }
 
+    /// Rolls back database to a state before edits were made
+    pub fn rollback(&mut self) -> StoreResult<()> {
+        todo!()
+    }
+
     /// Pulls a PageId from the free_list, or generates a new PageId.
     pub fn alloc(&mut self) -> PageId {
         if self.free_list.is_empty() {

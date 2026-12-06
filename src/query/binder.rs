@@ -43,21 +43,21 @@ pub struct BoundSelect {
 
 #[derive(Debug, PartialEq)]
 pub struct BoundInsert {
-    table: usize,
-    values: Vec<Vec<BoundExpr>>,
+    pub table: usize,
+    pub values: Vec<Vec<BoundExpr>>,
 }
 
 #[derive(Debug, PartialEq)]
 pub struct BoundUpdate {
-    table: usize,
-    assignments: Vec<(usize, BoundExpr)>, // (column index, value)
-    filter: Option<BoundExpr>
+    pub table: usize,
+    pub assignments: Vec<(usize, BoundExpr)>, // (column index, value)
+    pub filter: Option<BoundExpr>
 }
 
 #[derive(Debug, PartialEq)]
 pub struct BoundDelete {
-    table: usize,
-    filter: Option<BoundExpr>
+    pub table: usize,
+    pub filter: Option<BoundExpr>
 }
 
 #[derive(Debug, PartialEq)]

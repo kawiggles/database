@@ -115,6 +115,8 @@ pub enum StoreErr {
     NoClass,
     #[error("Attribute catalog table missing!!!!")]
     NoAttr,
+    #[error("Attempted to write NULL value to NOT NULL column {0}")]
+    NullWrite(String),
 }
 
 pub type StoreResult<T> = std::result::Result<T, StoreErr>;
