@@ -281,8 +281,8 @@ impl<'a> Parser<'a> {
             "int"   => Type::Int,
             "uint"  => Type::Uint,
             "float" => Type::Float,
-            "text"  => Type::Text,
-            "blob"  => Type::Blob,
+            "string"  => Type::Text,
+            "bytes"  => Type::Blob,
             other   => return Err(QueryErr::UnknownType(other.into()))
         };
 
@@ -607,7 +607,7 @@ mod tests {
             Token::LParen,
             Token::Ident("id".into()), Token::Ident("uint".into()), Token::Primary, Token::Key,
             Token::Comma,
-            Token::Ident("name".into()), Token::Ident("text".into()), Token::Not, Token::Null,
+            Token::Ident("name".into()), Token::Ident("string".into()), Token::Not, Token::Null,
             Token::RParen, Token::Eof
         ];
         let mut parser = Parser::new(&tokens);

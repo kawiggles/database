@@ -1,6 +1,7 @@
 use std::{
     io::Read,
     str::from_utf8,
+    fmt::Display,
 };
 
 use crate::{
@@ -21,6 +22,19 @@ pub enum Type {
     Float = 3,
     Text = 4,
     Blob = 5,
+}
+
+impl Display for Type {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Bool => write!(f, "bool"),
+            Self::Int => write!(f, "int"),
+            Self::Uint => write!(f, "uint"),
+            Self::Text => write!(f, "string"),
+            Self::Blob => write!(f, "bytes"),
+            Self::Float => write!(f, "float"),
+        }
+    }
 }
 
 impl TryFrom<usize> for Type {

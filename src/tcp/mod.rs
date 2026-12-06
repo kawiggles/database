@@ -73,7 +73,7 @@ impl Server {
         thread::spawn(move || {
             info!("Starting CLI");
             loop {
-                if run_cli(cli_db.as_ref()) == false {
+                if !run_cli(cli_db.as_ref()) {
                     let _ = tx_cli.send(());
                     break;
                 }

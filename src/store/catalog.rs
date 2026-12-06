@@ -213,8 +213,17 @@ impl Catalog {
         if table.active_data == before { return Ok(()) }
 
         let class_row = Row::from(&*table); // have to de and reref in order to borrow mut next line
-        // in case the class active_data page also needs to be changed, recursively call it on class
-        self.with_table(CLASS_TID, pager, |class, pager| class.replace(&class_row, pager))
+        self.sync_class_row(class_row, pager)
+    }
+
+    fn sync_class_row(&mut self, mut row: Row, pager: &mut Pager) -> DbResult<()> {
+        loop {
+            let class = self.tables.get_mut(&CLASS_TID).ok_or(StoreErr::NoClass)?;
+            let before = class.active_data;
+            class.replace(&row, pager)?;
+            if class.active_data == before { return Ok(()) }
+            row = Row::from(&*class);
+        }
     }
 
     /// inserts a row into a table (fails on duplicate)

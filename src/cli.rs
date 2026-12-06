@@ -82,9 +82,8 @@ fn parse_cli(input: &str) -> Cli {
             Cli::Help
         },
         _ => {
-            warn!(" - Command unrecognized");
-            println!("Command not recognized");
-            Cli::Unknown
+            info!("Executing query {}", input.trim());
+            Cli::Query(Query(input.trim().into()))
         }
     }
 }
@@ -102,7 +101,7 @@ fn exec_cli(cli: Cli, db: &RwLock<Store>) {
             let help = read_to_string(Path::new("./help.txt")).unwrap();
             println!("{}", help);
         },
-        Cli::Query(query) => todo!(),
+        Cli::Query(query) => println!("{}", query.execute(db).unwrap()),
         Cli::Unknown => return,
     }
 }

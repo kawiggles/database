@@ -68,6 +68,7 @@ The project has slowly added features as I've learned about Rust. Here's a rough
 + 9/7/26: b+ tree and pager refactor, bincode dependency removed
 + 11/2/26: catalog, overflow and data pages, table methods
 + 12/1/26: lexer and ast refactor and ast binding
++ 12/6/26: volcano iterator executor
 
 ### Known Bugs
 + still panics immediately, not very useful
@@ -90,5 +91,3 @@ Because this project is for learning, it will be under constant, slow developmen
     + Do a WAL (this will be hell)
     + Better logging throughout project
 + Add configuration file and parser with serde, configure page size, server port, and db file path
-+ Add a SQL parser
-    + Add execution planner <- current work

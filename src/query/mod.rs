@@ -3,6 +3,8 @@ pub mod ast;
 pub mod binder;
 pub mod executor;
 
+use std::fmt::Display;
+
 use crate::{
     errors::{DbResult, UserErr},
     query::{
@@ -31,6 +33,36 @@ pub enum QueryResult {
         tag: &'static str,
         count: Option<usize>,
     },
+}
+
+impl Display for QueryResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            QueryResult::Command { tag, count } => {
+                write!(f, "Completed command: {} with count {}", tag, count.unwrap_or(0))
+            },
+            QueryResult::Rows { names, types, rows } => {
+                let mut header = String::from("Columns: ");
+                for (name, ty) in names.iter().zip(types.iter()) {
+                    header.push_str(&format!("| {} ({}) | ", name, ty));
+                }
+
+                write!(f, "{}", header)?;
+
+                for (i, row) in rows.into_iter().enumerate() {
+                    let mut text = String::from(format!("Row {}: ", i));
+                    for val in row.0.iter() {
+                        if let Some(item) = val {
+                            text.push_str(&item.print());
+                        }
+                    }
+
+                    write!(f, "| {} | ", text)?;
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 impl Query {
