@@ -50,7 +50,7 @@ pub enum TcpErr {
     FromUtf8Error(#[from] std::string::FromUtf8Error),
     #[error("I/O error occurred: {0}")]
     IOErr(#[from] io::Error),
-    #[error("Client disconnected")]
+    #[error("Client disconnected unexpectedly")]
     ClientDisconnected
 }
 
@@ -247,6 +247,8 @@ pub enum QueryErr {
     UnknownFormat(String),
     #[error("Unknown type {0}, valid types are: bool, int, uint, float, text, and blob")]
     UnknownType(String),
+    #[error("The bare ! operator is not supported")]
+    BareNull,
 }
 
 pub type QueryResult<T> = std::result::Result<T, QueryErr>;
@@ -273,18 +275,30 @@ impl Err for DbErr {
 
 impl Err for TcpErr {
     fn gen_error_response(&self) -> Response {
-        todo!();
+        Response::ErrorResponse { 
+            severity: "ERROR".into(),
+            code: "XX000".into(),
+            msg: self.to_string()
+        }
     }
 }
 
 impl Err for UserErr {
     fn gen_error_response(&self) -> Response {
-        todo!();        
+        Response::ErrorResponse { 
+            severity: "ERROR".into(),
+            code: "XX000".into(),
+            msg: self.to_string()
+        }
     }
 }
 
 impl Err for StoreErr {
     fn gen_error_response(&self) -> Response {
-        todo!();        
+        Response::ErrorResponse { 
+            severity: "ERROR".into(),
+            code: "XX000".into(),
+            msg: self.to_string()
+        }
     }
 }

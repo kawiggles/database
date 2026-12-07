@@ -13,7 +13,7 @@ use std::{
 };
 use log::{info, warn};
 
-use crate::errors::{init_logs, Err};
+use crate::errors::{DbResult, Err, TcpResult, init_logs};
 use crate::store::Store;
 use crate::tcp::{
     request::{decode_startup, decode_request},
@@ -87,7 +87,10 @@ impl Server {
                     let db = Arc::clone(&self.store);
                     tokio::spawn(async move {
                         info!("Connection initialized, starting thread");
-                        handle_connection(stream, db).await;
+                        match handle_connection(stream, db).await {
+                            Ok(()) => info!("Client terminated connection"),
+                            Err(e) => warn!("Connection closed with error: {e}"),
+                        }
                     });
                 },
                 _ = shutdown_rx.recv() => {
@@ -100,30 +103,29 @@ impl Server {
 }
 
 // TODO: refactor to handle different classes of errors better
-// The idea is that this is where error messages decide how they get dispatched,
-// depending on what kind of error they are, and who fucked up
-async fn handle_connection<T>(mut stream: T, mut db: Arc<RwLock<Store>>) 
+async fn handle_connection<T>(mut stream: T, mut db: Arc<RwLock<Store>>) -> DbResult<()>
 where T: AsyncRead + AsyncWriteExt + Unpin {
-    let startup = decode_startup(&mut stream).await.unwrap(); // Handle this error 
-    let responses = translate_startup(startup, &mut db);
-    for response in responses {
-        // should probably make this a match
-        let _ = stream.write_all(encode(response).unwrap().as_slice()).await.unwrap();
-    }
+    let startup = decode_startup(&mut stream).await?;
+    send(&mut stream, translate_startup(startup, &mut db)).await?;
     
     loop {
-        let request = decode_request(&mut stream).await.unwrap(); // This one
+        let request = decode_request(&mut stream).await?;
         let responses = translate(request, &mut db).unwrap_or_else(|e| {
             vec![e.gen_error_response(), Response::ReadyForQuery(ServerState::Idle)] 
         });
 
-        if let Response::Terminate = responses[0] {
-            warn!(" - Terminating session...\n");
-            break;
-        }
-
-        for response in responses {
-            stream.write_all(encode(response).unwrap().as_slice()).await.unwrap(); // and this one
-        }
+        if let Response::Terminate = responses[0] { return Ok(()) }
+        send(&mut stream, responses).await?;
     }
+}
+
+async fn send<T>(stream: &mut T, responses: Vec<Response>) -> TcpResult<()> 
+where T: AsyncRead + AsyncWriteExt + Unpin {
+    let bytes = responses.into_iter()
+        .map(encode)
+        .collect::<TcpResult<Vec<_>>>()?
+        .concat();
+    stream.write_all(&bytes).await?;
+
+    Ok(())
 }

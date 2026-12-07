@@ -1,4 +1,5 @@
 use crate::errors::TcpResult;
+use crate::store::relation::schema::Type;
 use log::{info};
 
 #[derive(Debug)]
@@ -43,6 +44,16 @@ pub struct RowField {
     pub format: FieldFormat,
 }
 
+impl RowField {
+    pub fn new(name: String, ty: Type) -> Self {
+        let (data_type_id, data_type_size) = ty.to_type_id();
+        Self {
+            name, table_id: 0, _attr_num: 0, data_type_id, data_type_size,
+            type_mod: -1, format: FieldFormat::Text,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum FieldFormat {
     Text = 0,
@@ -79,15 +90,19 @@ fn enc_error_response(severity: String, code: String, msg: String) -> Vec<u8> {
     let mut body: Vec<u8> = Vec::new();
     body.push(b'S');
     body.extend_from_slice(severity.as_bytes());
+    body.push(0);
     body.push(b'C');
     body.extend_from_slice(code.as_bytes());
+    body.push(0);
     body.push(b'M');
     body.extend_from_slice(msg.as_bytes());
+    body.push(0);
 
     let mut buf: Vec<u8> = Vec::new();
     buf.push(b'E');
     buf.extend_from_slice(&((body.len() + 4) as i32).to_be_bytes());
     buf.extend(&body);
+    body.push(0);
     buf
 }
 

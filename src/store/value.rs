@@ -42,7 +42,16 @@ impl Value {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        todo!()
+        match self {
+            Value::Bool(x) => if *x { vec![b't'] } else { vec![b'f'] },
+            Value::Int(x) => x.to_string().into_bytes(),
+            Value::Uint(x) => x.to_string().into_bytes(),
+            Value::Float(x) => x.to_string().into_bytes(), // TODO: Fails on Infinity/-Infinity
+            Value::Text(x) => x.clone().into_bytes(),
+            Value::Blob(x) => b"\\x".iter().copied()
+                .chain(x.iter().flat_map(|b| format!("{:02x}", b).into_bytes()))
+                .collect(),
+        }
     }
 
     pub fn ty(&self) -> Type {

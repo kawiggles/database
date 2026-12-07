@@ -29,8 +29,6 @@ pub fn run_cli(db: &RwLock<Store>) -> bool {
 }
 
 enum Cli {
-    PrintTree,
-    ValidateTree,
     FlushPager,
     Query(Query),
     Stop,
@@ -46,29 +44,6 @@ fn parse_cli(input: &str) -> Cli {
     }
 
     match args[0] {
-        "print" => {
-            if args.len() < 2 {
-                warn!(" - Cli command missing argument");
-                println!("Cli command missing argument");
-                return Cli::Unknown;
-            }
-
-            match args[1] {
-                "tree" => {
-                    info!(" - Cli command parsed as 'print tree'...");
-                    Cli::PrintTree
-                },
-                _ => {
-                    warn!(" - Cli command not recognized");
-                    println!("Cli command not recognized");
-                    Cli::Unknown
-                }
-            }
-        },
-        "validate" => {
-            info!(" - Cli comand parsed as 'validate'...");
-            Cli::ValidateTree
-        },
         "flush" => {
             info!(" - Cli command parsed as 'flush'...");
             Cli::FlushPager
@@ -89,12 +64,7 @@ fn parse_cli(input: &str) -> Cli {
 }
 
 fn exec_cli(cli: Cli, db: &RwLock<Store>) {
-    info!(" - Executing command\n");
     match cli {
-        Cli::PrintTree => todo!(),
-        Cli::ValidateTree => {
-            todo!()
-        },
         Cli::FlushPager => db.write().unwrap().pager.flush().unwrap(),
         Cli::Stop => return,
         Cli::Help => {

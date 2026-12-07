@@ -24,6 +24,20 @@ pub enum Type {
     Blob = 5,
 }
 
+impl Type {
+    /// Converts a type to an OID and size defined by postgresql
+    pub fn to_type_id(&self) -> (i32, i16) {
+        match self {
+            Self::Bool => (16, 1),      // bool
+            Self::Int => (20, 8),       // int8
+            Self::Uint => (1700, -1),   // numeric (only way to make a u64 fit)
+            Self::Float => (701, 8),    // float 8
+            Self::Text => (25, -1),     // text
+            Self::Blob => (17, -1),     // bytea
+        }
+    }
+}
+
 impl Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

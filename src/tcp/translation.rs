@@ -1,12 +1,13 @@
 use crate::VERSION;
-use crate::tcp::{
-    request::{Request, StartupMessage},
-    response::{Response, ServerState, RowField, FieldFormat},
+use crate::{
+    errors::DbResult,
+    tcp::{
+        request::{Request, StartupMessage},
+        response::{Response, ServerState, RowField},
+    },
+    store::{Store, value::Value},
+    query::QueryResult,
 };
-use crate::store::{
-    Store,
-};
-use crate::errors::{DbResult};
 
 use std::{
     sync::{Arc, RwLock},
@@ -29,12 +30,34 @@ pub fn translate_startup(message: StartupMessage, _db: &mut Arc<RwLock<Store>>) 
     ]
 }
 
-// TODO: pass CommandComplete tag from parse to this function
 pub fn translate(request: Request, db: &mut Arc<RwLock<Store>>) -> DbResult<Vec<Response>> {
     match request {
         Request::Query(query) => {
-            let result = query.execute(db.as_ref())?;
-            todo!()
+            match query.execute(db.as_ref())? {
+                QueryResult::Command { tag, count } => Ok(vec![
+                    Response::CommandComplete(match count {
+                        Some(n) => format!("{tag} {n}"),
+                        None => tag.to_string(),
+                    }),
+                    Response::ReadyForQuery(ServerState::Idle),
+                ]),
+                QueryResult::Rows { names, types, rows } => {
+                    let mut responses = vec![Response::RowDescription(names.into_iter()
+                        .zip(types.into_iter())
+                        .map(|(name, ty)| RowField::new(name, ty))
+                        .collect())];
+
+                    // yes, this is unnecessary showing off, but it's cool af
+                    responses.extend(rows.iter().map(|row| Response::DataRow(
+                        row.0.iter().map(|v| v.as_ref().map(Value::to_bytes)).collect()
+                    )));
+
+                    responses.push(Response::CommandComplete(format!("SELECT {}", rows.len())));
+                    responses.push(Response::ReadyForQuery(ServerState::Idle));
+
+                    Ok(responses)
+                },
+            }
         },
         Request::Termination => Ok(vec![Response::Terminate]),
     }

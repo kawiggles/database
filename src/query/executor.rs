@@ -61,7 +61,7 @@ fn run(statement: BoundStatement, store: &mut Store) -> DbResult<QueryResult> {
             let count = iter::from_fn(|| insert.next(store).transpose())
                 .try_fold(0, |n, row| row.map(|_| n + 1))?;
 
-            Ok(QueryResult::Command { tag: "INSERT", count: Some(count) })
+            Ok(QueryResult::Command { tag: "INSERT 0", count: Some(count) }) // the 0 is for psql
         },
         BoundStatement::Update(u) => {
             let input = scan_with_filter(u.table, u.filter)?;

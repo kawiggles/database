@@ -145,8 +145,10 @@ pub fn lexerize(query: &[u8]) -> UserResult<Vec<Token>> {
                 start += 1;
             },
             b'!' => { 
-                tokens.push(Token::NotEq); // This will break if "!" becomes a sql operator
-                start += 1;
+                if start + 1 < query.len() && query[start+1] == b'=' {
+                    tokens.push(Token::NotEq);
+                    start += 2;
+                } else { return Err(QueryErr::BareNull)? }
             },
             b'=' => { 
                 tokens.push(Token::Eq);

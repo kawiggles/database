@@ -44,20 +44,20 @@ impl Display for QueryResult {
             QueryResult::Rows { names, types, rows } => {
                 let mut header = String::from("Columns: ");
                 for (name, ty) in names.iter().zip(types.iter()) {
-                    header.push_str(&format!("| {} ({}) | ", name, ty));
+                    header.push_str(&format!("{} ({}) | ", name, ty));
                 }
 
-                write!(f, "{}", header)?;
+                write!(f, "{}\n", header)?;
 
                 for (i, row) in rows.into_iter().enumerate() {
                     let mut text = String::from(format!("Row {}: ", i));
                     for val in row.0.iter() {
                         if let Some(item) = val {
-                            text.push_str(&item.print());
+                            text.push_str(&format!("{} | ", item.print()));
                         }
                     }
 
-                    write!(f, "| {} | ", text)?;
+                    write!(f, "{}\n", text)?;
                 }
                 Ok(())
             }
