@@ -101,7 +101,10 @@ fn exec_cli(cli: Cli, db: &RwLock<Store>) {
             let help = read_to_string(Path::new("./help.txt")).unwrap();
             println!("{}", help);
         },
-        Cli::Query(query) => println!("{}", query.execute(db).unwrap()),
+        Cli::Query(query) => match query.execute(db) {
+            Ok(result) => println!("{result}"),
+            Err(e) => println!("Error: {e:?}"),
+        },
         Cli::Unknown => return,
     }
 }

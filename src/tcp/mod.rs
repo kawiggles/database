@@ -74,7 +74,7 @@ impl Server {
             info!("Starting CLI");
             loop {
                 if !run_cli(cli_db.as_ref()) {
-                    let _ = tx_cli.send(());
+                    let _ = tx_cli.blocking_send(());
                     break;
                 }
             }
