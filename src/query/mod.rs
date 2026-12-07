@@ -1,71 +1,76 @@
-use crate::store::{Store, value::Value};
-use crate::errors::{UserResult, UserErr, DbResult, StoreErr};
+pub mod lexer;
+pub mod ast;
+pub mod binder;
+pub mod executor;
 
-use log::{info};
-use std::sync::RwLock;
+use std::fmt::Display;
 
-#[derive(Debug, PartialEq)]
-pub enum Query {
-    Get(String),
-    Put {
-        key: String,
-        value: Value,
+use crate::{
+    errors::{DbResult, UserErr},
+    query::{
+        lexer::lexerize,
+        ast::make_ast,
+        binder::BoundStatement,
+        executor::execute as exec,
     },
-    Del(String),
+    store::{
+        Store,
+        relation::{Row, schema::Type}
+    },
+};
+
+
+#[derive(Debug)]
+pub struct Query(pub String);
+
+pub enum QueryResult {
+    Rows {
+        names: Vec<String>,
+        types: Vec<Type>,
+        rows: Vec<Row>,
+    },
+    Command {
+        tag: &'static str,
+        count: Option<usize>,
+    },
+}
+
+impl Display for QueryResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            QueryResult::Command { tag, count } => {
+                write!(f, "Completed command: {} with count {}", tag, count.unwrap_or(0))
+            },
+            QueryResult::Rows { names, types, rows } => {
+                let mut header = String::from("Columns: ");
+                for (name, ty) in names.iter().zip(types.iter()) {
+                    header.push_str(&format!("{} ({}) | ", name, ty));
+                }
+
+                write!(f, "{}\n", header)?;
+
+                for (i, row) in rows.into_iter().enumerate() {
+                    let mut text = String::from(format!("Row {}: ", i));
+                    for val in row.0.iter() {
+                        if let Some(item) = val {
+                            text.push_str(&format!("{} | ", item.print()));
+                        }
+                    }
+
+                    write!(f, "{}\n", text)?;
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 impl Query {
-    // This will eventually get replaced with sql parser
-    pub fn parse(input: &str) -> UserResult<Self> {
-        let args: Vec<&str> = input
-            .trim()
-            .trim_end_matches(';')
-            .split_whitespace()
-            .collect();
-        match args.as_slice() {
-            ["GET", key] => {
-                info!(" - Query parsed as GET");
-                Ok(Query::Get(key.to_string()))
-            },
-            ["SET", key, val] => {
-                info!(" - Query parsed as SET");
-                Ok(Query::Put { key: key.to_string(), value: Value::Text(val.to_string()) })
-            },
-            ["SET", key, val, type_tag] => {
-                info!(" - Query parsed as typed SET");
-                let value: Option::<Value> = match *type_tag {
-                    "int" => Some(Value::Int(val.parse::<isize>().map_err(|_| UserErr::BadVal)?)),
-                    "float" => Some(Value::Float(val.parse::<f64>().map_err(|_| UserErr::BadVal)?)),
-                    "text" => Some(Value::Text(val.to_string())),
-                    "blob" => {
-                        let bytes: Result<Vec<u8>, UserErr> = val
-                            .trim_matches(&['[', ']'])
-                            .split(',')
-                            .map(|s| s.parse::<u8>().map_err(|_| UserErr::BadVal))
-                            .collect();
-                        Some(Value::Blob(bytes?))
-                    }
-                    _ => None
-                };
-                match value {
-                    Some(x) => Ok(Query::Put { key: key.to_string(), value: x }),
-                    None => Err(UserErr::BadVal),
-                }
-            },
-            ["DEL", key] => {
-                info!(" - Query parsed as DEL");
-                Ok(Query::Del(key.to_string()))
-            },
-            _ => Err(UserErr::BadQuery),
-        }
-    }
-
-    pub fn execute(self, db: &RwLock<Store>) -> DbResult<Value> {
-        info!(" - Executing call");
-        match self {
-            Query::Get(key) => db.read().map_err(|_| StoreErr::PoisonError)?.get(&key),
-            Query::Put { key, value } => db.write().map_err(|_| StoreErr::PoisonError)?.put(&key, value),
-            Query::Del(key) => db.write().map_err(|_| StoreErr::PoisonError)?.del(&key),
-        }
+    pub fn execute(&self, db: &std::sync::RwLock<Store>) -> DbResult<QueryResult> {
+        let mut store = db.write().unwrap();
+        let tokens = lexerize(self.0.as_bytes())?;
+        let ast = make_ast(tokens).or_else(|e| Err(UserErr::BadQuery(e)))?;
+        let bound = BoundStatement::bind_statement(ast, &store.catalog)?;
+        exec(bound, &mut store)
     }
 }

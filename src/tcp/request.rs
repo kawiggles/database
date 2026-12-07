@@ -5,7 +5,7 @@ use log::{info, warn};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Debug)]
-pub struct StartupMessage(usize); // where value is version
+pub struct StartupMessage(pub usize); // where value is version
 
 #[derive(Debug)]
 pub enum Request {
@@ -46,7 +46,7 @@ where T: AsyncReadExt + AsyncWriteExt + Unpin {
 }
 
 pub async fn decode_request<T>(stream: &mut T) -> DbResult<Request>
-where T: AsyncReadExt + Unpin{
+where T: AsyncReadExt + Unpin {
     info!(" - Decoding client request");
     let message_type = read_char(stream).await?;
     info!("   - Message type is {}", message_type);
@@ -56,8 +56,7 @@ where T: AsyncReadExt + Unpin{
     info!("   - Message contents are {}", contents.to_string());
 
     match message_type {
-        // TODO: replace with updated querying system
-        'Q' => Ok(Request::Query(Query::parse(&contents)?)),
+        'Q' => Ok(Request::Query(Query(contents))),
         'X' => Ok(Request::Termination),
         _ => {
             warn!("   - Type not recognized {}", message_type);
