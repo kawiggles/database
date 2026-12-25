@@ -1,7 +1,7 @@
 #!/bin/bash
 
 first_names=("Kevin" "Steve" "Johan" "Justin" "Kyle" "Alex" "Kindra" "Mikayla" "Amy" "Andrea" "Sarah" "Hannah")
-last_names=("Smith" "Johnson" "Williams" "Brown" "Jones" "Garcia" "Miller" "Davis" "Martinez" "Anderson")
+last_names=("Smith" "Johnson" "Williams" "Brown" "Jones" "Garcia" "Miller" "Davis" "Martinez" "Anderson" "Person")
 
 psql -h localhost -c "CREATE TABLE users (id uint PRIMARY KEY, first string, last string, active bool);"
 

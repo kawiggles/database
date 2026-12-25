@@ -8,6 +8,8 @@ Firstly, clone the git repository with `git clone https://github.com/kawiggles/d
 
 Run `cargo build --release` in order to build the executable, which can be run inside the directory as with `./target/release/database`. Running this executable will create a log file and database file in the directory that you run it. You can also simply run it with `cargo run`.
 
+The database is unpopulated by default, but you can use `/scripts/gen_table.sh` to populate a running database. This script uses psql, so make sure you have postgresql installed if you want to use it. It is heavily advised that you use psql anyways, since the basic cli interface I wrote is extremely ugly because I threw it together in about 15 min. 
+
 ### SQL Operations
 The database currently allows for a small set of SQL operations:
 - CREATE
@@ -20,7 +22,7 @@ The database currently allows for a small set of SQL operations:
 Statements cannot currently be nested. Objects in the database are limited to tables and their columns for simplicity's sake.
 
 ## Architecture and Design
-This is a fairly typical database, essentially copying directly from PostgreSQL in the sense that it uses a b+ tree and fixed page sizes. I did this because it was easier than learning a complex architecture on top of a new programming language and a bunch of new programming concepts. A core decision was to reduce the number of external dependencies so that I could learn what those dependencies were abstracting away. The nonstandard crates I use right now are:
+This is a fairly typical database, essentially copying directly from PostgreSQL in the sense that it uses a b+ tree and fixed page sizes. I did this because it was easier than learning a complex architecture on top of a new programming language and a bunch of new programming concepts. A core decision/restriction was to reduce the number of external dependencies so that I could learn what those dependencies were abstracting away. The nonstandard crates I use right now are:
 + log/simplelog
 + tempfile
 + thiserror
@@ -28,18 +30,20 @@ This is a fairly typical database, essentially copying directly from PostgreSQL 
 + fastrand
 + tokio
 
-tokio, thiserror, and log/simplelog are likely to be permanent inclusions. fastrand and tempfile are included for the purposes of testing, allowing me to build temporary database files and do random I/O on the database for stress testing.
+ctrlc, tokio, thiserror, and log/simplelog are likely to be permanent inclusions. fastrand and tempfile are included for the purposes of testing, allowing me to build temporary database files and do random I/O on the database for stress testing.
 
 ### Storage
-The core of the database engine is the pager, which is the abstract layer that exist on top of raw storage. This is the operational unit that handles actual interactions with storage.
+The core of the database engine is the pager, which is the abstract layer that exist on top of raw storage. This is the operational unit that handles actual interactions with storage. The pager architecture was a lot of fun to write because it deals with fixed binary buffers and designing schemas for serializing and deserializing structures in memory.
 
-The pager architecture was a lot of fun to write because it deals with fixed binary buffers and read/write operations in concert with an in-memory data structure. Getting the two to coordinate was an interesting challenge.
+The database is contained in one file: `kawika.db`. This file is organized into 4KB (4096 byte) pages. Pages are referenced by their PageId, which is a u64 value corresponding with the page's offset, in multiples of 4096 bytes, from the start of the database document. The first page of the database is reserved for the database header, which contains the database magic number, version number, configuration options, and the free page list head (more on this later). This makes a PageId of 0 invalid, which allows us to encode an optional PageId as 8 bytes instead of 9 with bincode_next (a PageId of 0 means None). This is useful because optional PageIds act as pointers to other pages in several page encoding schemas.
 
-The database is contained in one file, which is split into a number of pages. Currently, a page is 4KB (4096 bytes), but I plan on making this value mutable. Pages are referenced by their PageId, which is an integer value corresponding with the page's offset, in multiples of 4096 bytes, from the start of the database document. There are two kinds of pages.
+Speaking of pages, there are five types of pages: `BranchPages`, `LeafPages`, `DataPages`, `OverflowPages`, and `FreePages`. Each of these is a struct which implements a `Page` trait. This trait allows for each page to share an interface for serialization, deserialization, instantiation, and deletion, along with a few utility functions. Each page has a `PageHeader` which encodes the page's id, type, and available space. The header uses exactly 15 bytes. The rest of the page is organized with slotted page architecture, allowing multiple entries to exist per page (a major improvement over version 0.1.0!). Starting from the end of the page header, 4 byte slot pointers are appended to the front of the page's free space, while entries grow from the back. For instance, this is the layout of a `DataPage`.
 
-The first is an IndexPage, which is what replaced the nodes of the b+ tree. There are two kinds of IndexPages: Leaves and Branches. Branches contain a vector of keys and a vector of associated child values, which are PageIds for other IndexPages. Leaves contain a similar vector of keys, but their associated vector is a vector of PageIds for DataPages. Given the size of 4096 bytes, each IndexPage can hold about 150 keys, making the order of the default b+ tree 150.
++======+==+==+==+===================+========+==============+========+
+|Header|s1|s2|s3|    empty space    |  data  |     data     |overflow|
++======+==+==+==+===================+========+==============+========+
+0      15 19 23 27                                          4088     4096
 
-DataPages are the second kind of page, and these are the pages that hold the raw data. They consist only of a short header and the raw data, which is a enum called Value. Value allows for four data types: strings, integers, floats, and blobs. Blobs will be the means by which files will be encoded in the future. DataPages currently are limited to 4KB entries, but I have a plan to remove this storage limitation.
 
 The pager itself is essentially a struct that holds the database filepath, metadata, and a suite of methods to expose pages to the b+ tree for read write operations. Critically, the pager writes changes by adding all the modified pages to a hash map from their page indices, and then writes all the updated pages once the database operation is complete. The pager also keeps tracks of pages which have been deleted so that they can be reallocated, preventing the database from using unnecessary extra space.
 
